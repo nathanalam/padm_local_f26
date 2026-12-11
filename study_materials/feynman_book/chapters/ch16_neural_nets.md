@@ -524,7 +524,164 @@ PyTorch. In prose, because this book sticks to numpy:
 - With `CrossEntropyLoss` in PyTorch, do not put a softmax on the output layer; the loss applies it.
 </div>
 
-## 16.7 Closing the circle
+## 16.7 Recitation and lecture workout
+
+Three small things the exam can ask that the sections above do not pin down: what a big network does to a
+tiny dataset, the lecture's log-loss arithmetic, and the lecture's hand-worked automatic differentiation.
+
+### A big network on four points
+
+Recitation 11 ends with the "secretly XOR" table from Chapter 15: $y=1$ for $(x_1,x_2,x_3) = (1,0,0)$ and
+$(0,1,0)$, $y=0$ for $(1,1,0)$ and $(0,0,0)$. We train a network with **three hidden layers of 10 ReLU
+units** and a sigmoid output on it. Which happens: zero training error? zero test error? overfitting?
+underfitting? Let's train it twice, from two random initializations, and then ask both networks about
+inputs they never saw.
+
+```python
+X4 = np.array([[1, 0, 0], [0, 1, 0], [1, 1, 0], [0, 0, 0]], dtype=float)   # recitation table
+y4 = np.array([1, 1, 0, 0])
+for seed in (0, 1):
+    big = MLP([3, 10, 10, 10, 1], np.random.default_rng(seed))
+    n_params = sum(W.size for W in big.W) + sum(b.size for b in big.b)
+    for epoch in range(3000):
+        big.step(X4, y4, lr=0.1)
+    train_err = int(np.sum((big.forward(X4) > 0.5) != y4))
+    unseen = np.array([[1, 0, 1], [0, 1, 1], [1, 1, 1], [0.5, 0.5, 0]])
+    print(f"seed {seed}: {n_params} parameters, 4 training points, training errors = {train_err}, "
+          f"train loss = {big.loss(X4, y4):.4f}")
+    print(f"        P(y=1) on unseen inputs {unseen.tolist()}: {np.round(big.forward(unseen), 2)}")
+```
+
+```text
+seed 0: 271 parameters, 4 training points, training errors = 0, train loss = 0.0002
+        P(y=1) on unseen inputs [[1.0, 0.0, 1.0], [0.0, 1.0, 1.0], [1.0, 1.0, 1.0], [0.5, 0.5, 0.0]]: [1.   1.   0.97 0.  ]
+seed 1: 271 parameters, 4 training points, training errors = 0, train loss = 0.0002
+        P(y=1) on unseen inputs [[1.0, 0.0, 1.0], [0.0, 1.0, 1.0], [1.0, 1.0, 1.0], [0.5, 0.5, 0.0]]: [0.5  0.1  0.98 0.51]
+```
+
+Both networks get every training point right, with a training loss of essentially zero. That answers the
+first option: **yes, zero training error**. Logistic regression could not do this (Chapter 15), but the
+hidden layers make XOR easy.
+
+Now look at the unseen inputs. Every training point had $x_3 = 0$, so the data say *nothing* about what
+$x_3 = 1$ should mean. The two networks, identical except for their random starting weights, give
+completely different answers: for $(0,1,1)$ one says 1.0 and the other 0.1; for the midpoint
+$(0.5, 0.5, 0)$ one says 0.0 and the other 0.51. When two equally well-trained models disagree that much,
+neither one has learned something you should trust. With 271 parameters and 4 data points the network
+can fit the training set in countless ways, and the data cannot tell them apart. That is **overfitting**,
+the third option. **Zero test error** is not something you should expect, and **underfitting** is the
+opposite of what happens. Official answer: zero training error and overfitting. Agreed.
+
+### Lecture 23's log-loss example, and the base of the logarithm
+
+The lecture scores three predictions: true class 1 with $p = 0.1$, true class 0 with $p = 0$, true class 1
+with $p = 0.8$. It says the losses are $1 + 0 + 0.1 = 1.1$. Check:
+
+```python
+import math
+# Lecture 23's log-loss example: (true class, predicted P(positive))
+points = [(1, 0.1), (0, 0.0), (1, 0.8)]
+for base, log in [("10", math.log10), ("e ", math.log)]:
+    terms = [-log(p) if y == 1 else -log(1 - p) for y, p in points]
+    print(f"log base {base}: per-point losses {[round(t + 0.0, 3) for t in terms]}  total = {sum(terms):.3f}")
+```
+
+```text
+log base 10: per-point losses [1.0, 0.0, 0.097]  total = 1.097
+log base e : per-point losses [2.303, 0.0, 0.223]  total = 2.526
+```
+
+The lecture's numbers only work in **base 10**: $-\log_{10}0.1 = 1$ and $-\log_{10}0.8 \approx 0.097$,
+which it rounds to 0.1. In the natural log that PS10 and Chapter 15 use, the same three points cost
+$2.303 + 0 + 0.223 = 2.526$. Don't panic if an exam number seems "off by 2.3": changing the base multiplies
+every loss by the same constant ($\ln 10 \approx 2.303$), so it changes the scale of the loss and its
+gradients (equivalently, the effective learning rate), but **not** which weights minimize it. The middle
+point also shows the two halves of the formula: for a true 0 the loss is $-\log(1 - p)$, and $p = 0$ means
+a confident, correct "no", which costs nothing.
+
+### Automatic differentiation by hand
+
+The lecture's autodiff example: $g(w_1, w_2, w_3) = w_1^4\,w_2 + 5w_1$ at $w = (2, 3, 2)$. Break it into
+named pieces, $a = w_1^4$, $b = a\cdot w_2$, $c = 5w_1$, $g = b + c$, and run the chain rule backward through
+them. Here is a tiny version of what PyTorch's autograd does: every number remembers which numbers it was
+made from, and the local derivative with respect to each.
+
+```python
+class Var:
+    """A number that remembers how it was computed, so it can send gradients backward."""
+    def __init__(self, value, parents=()):
+        self.value, self.parents, self.grad = value, parents, 0.0   # parents: (Var, local derivative)
+
+    def __add__(self, other):
+        other = other if isinstance(other, Var) else Var(other)
+        return Var(self.value + other.value, [(self, 1.0), (other, 1.0)])
+    __radd__ = __add__
+
+    def __mul__(self, other):
+        other = other if isinstance(other, Var) else Var(other)
+        return Var(self.value * other.value, [(self, other.value), (other, self.value)])
+    __rmul__ = __mul__
+
+    def __pow__(self, n):
+        return Var(self.value ** n, [(self, n * self.value ** (n - 1))])
+
+    def backward(self):
+        """Reverse mode: visit nodes from the output back, pushing grad * local derivative to parents."""
+        order, seen = [], set()
+        def visit(v):
+            if id(v) not in seen:
+                seen.add(id(v))
+                for parent, _ in v.parents:
+                    visit(parent)
+                order.append(v)
+        visit(self)
+        self.grad = 1.0
+        for v in reversed(order):
+            for parent, local in v.parents:
+                parent.grad += v.grad * local
+
+w1, w2, w3 = Var(2.0), Var(3.0), Var(2.0)
+a = w1 ** 4
+b_ = a * w2
+c_ = 5 * w1
+g = b_ + c_                                  # g = w1^4 * w2 + 5 * w1 ; w3 is never used
+g.backward()
+print(f"forward : a = {a.value}, b = {b_.value}, c = {c_.value}, g = {g.value}")
+print(f"backward: dg/dw1 = {w1.grad}, dg/dw2 = {w2.grad}, dg/dw3 = {w3.grad}")
+```
+
+```text
+forward : a = 16.0, b = 48.0, c = 10.0, g = 58.0
+backward: dg/dw1 = 101.0, dg/dw2 = 16.0, dg/dw3 = 0.0
+```
+
+The forward pass fills in the values on the lecture's diagram: $a = 16$, $b = 48$, $c = 10$, $g = 58$.
+The backward pass starts with $\partial g/\partial g = 1$ and pushes it to the parents:
+
+- $g = b + c$: $\partial g/\partial b = 1$, $\partial g/\partial c = 1$.
+- $b = a\,w_2$: $\partial g/\partial a = 1\cdot w_2 = 3$, $\partial g/\partial w_2 = 1\cdot a = 16$.
+- $a = w_1^4$: contributes $3\cdot 4w_1^3 = 3\cdot 32 = 96$ to $\partial g/\partial w_1$.
+- $c = 5w_1$: contributes $1\cdot 5 = 5$ to $\partial g/\partial w_1$.
+
+$w_1$ feeds into the graph along *two* paths, and its gradient is the **sum** over paths: $96 + 5 = 101$.
+$w_3$ is never used, so its gradient is $0$. That is backpropagation in miniature: cache the forward values,
+then one backward sweep in reverse order, multiplying local derivatives and adding where paths merge. Our
+`MLP.backward` is the same idea with matrices.
+
+<div class="algo" markdown="1">
+**Algorithm card — reverse-mode autodiff (backprop on any expression)**
+
+1. Forward: evaluate the expression node by node; store each value and each local derivative $\partial(\text{node})/\partial(\text{input})$.
+2. Set $\bar g = \partial g/\partial g = 1$.
+3. Visit nodes in reverse topological order: for each input $u$ of node $v$, $\bar u \mathrel{+}= \bar v\cdot\partial v/\partial u$.
+4. Variables used on several paths sum their contributions; unused variables get 0.
+
+$$g = w_1^4 w_2 + 5w_1:\quad \frac{\partial g}{\partial w_1} = 4w_1^3w_2 + 5 = 101,\quad \frac{\partial g}{\partial w_2} = w_1^4 = 16 \quad\text{at } (2,3)$$
+
+*Cost:* one backward pass $\approx$ one forward pass, for *all* gradients at once. *Log loss in base 10 vs e:* same minimizer, scaled by $\ln 10$.
+</div>
+
+## 16.8 Closing the circle
 
 Step back and look at what this course has built. We started with search, agents finding paths through a
 known world. Then MDPs and reinforcement learning, agents acting under uncertainty, learning values like
@@ -559,4 +716,6 @@ So the toolbox you are taking into the exam is the toolbox the field actually us
 - Early stopping: keep the best-validation weights, stop after `patience` epochs without improvement.
 - L2 / weight decay: add $\frac{\lambda}{2}\|W\|^2$; too little overfits, too much underfits. Tune on validation.
 - PyTorch automates backprop (autograd); `CrossEntropyLoss` includes the softmax; `weight_decay` is $\lambda$.
+- Big network + tiny data: zero training error, but different random inits disagree on unseen inputs. That is overfitting.
+- Autodiff: forward pass caches values, backward pass multiplies local derivatives and sums over paths ($g = w_1^4w_2 + 5w_1$ at $(2,3)$: $58$, $\partial_{w_1} = 101$, $\partial_{w_2} = 16$). Log loss in base 10 (lecture) vs base $e$ differs only by the factor $\ln 10$.
 - Deep RL = RL with neural function approximators; LLMs are fine-tuned with RL from human feedback.

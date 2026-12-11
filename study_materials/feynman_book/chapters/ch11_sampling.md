@@ -462,6 +462,265 @@ With 500 samples, rejection sampling kept two, so its "estimate" of $0.5$ is pur
 - Gibbs resamples from $P(X_i\mid \text{Markov blanket})$; remember to include the children's CPTs, not just the parents'.
 </div>
 
+## Recitation workout: sampling by hand
+
+### The puzzle
+
+On an exam you won't run a sampler. You'll be handed a short list of samples, already drawn, and asked what each algorithm would *do* with them: what it estimates, which samples it throws away, what weight each one gets, whether a sequence of states could have come from Gibbs at all. Recitation 10 is full of these. They're easy once you have the four algorithms clear in your head, and very easy to fumble if you don't. So let's write the four hand rules as code and run them on the recitation's samples.
+
+The first problem uses a chain $A \to B \to C \to D$ with $P(+a) = 1/4$; $P(+b \mid +a) = 1/5$, $P(+b \mid -a) = 1/3$; $P(+c \mid +b) = 1/2$, $P(+c\mid -b) = 3/4$; $P(+d \mid +c) = 1/6$, $P(+d \mid -c) = 7/8$. I'll use exact fractions so the answers come out the way you'd write them by hand.
+
+### The code
+
+```python
+from fractions import Fraction as Fr
+
+# Recitation 10, problem 3: the chain A -> B -> C -> D.  P(+X | parent's value).
+CH_ORDER = "ABCD"
+CH_PAR = {"A": None, "B": "A", "C": "B", "D": "C"}
+CH_P = {"A": {None: Fr(1, 4)}, "B": {True: Fr(1, 5), False: Fr(1, 3)},
+        "C": {True: Fr(1, 2), False: Fr(3, 4)}, "D": {True: Fr(1, 6), False: Fr(7, 8)}}
+
+def ch_p(var, val, x):
+    """P(var = val | its parent's value in assignment x)."""
+    pt = CH_P[var][x[CH_PAR[var]] if CH_PAR[var] else None]
+    return pt if val else 1 - pt
+
+def parse(s):
+    """'+a -b +c -d' -> {'A': True, 'B': False, ...}"""
+    return {t[1].upper(): t[0] == "+" for t in s.split()}
+
+def matches(x, evidence):
+    return all(x[v] == val for v, val in evidence.items())
+
+SAMPLES = [parse(s) for s in ["+a +b -c -d", "-a +b +c -d", "+a -b -c +d", "-a +b -c +d",
+                              "+a -b +c -d", "-a -b +c -d", "+a +b +c -d", "-a -b +c -d"]]
+# (a-i) prior sampling: just count.
+print("(a-i)  P(+c) ~", Fr(sum(x["C"] for x in SAMPLES), len(SAMPLES)))
+# (a-ii) rejection sampling for P(+c | +a, -d): keep only samples that match the evidence.
+ev = {"A": True, "D": False}
+kept = [x for x in SAMPLES if matches(x, ev)]
+print(f"(a-ii) kept {len(kept)} of {len(SAMPLES)};  P(+c | +a,-d) ~", Fr(sum(x["C"] for x in kept), len(kept)))
+# (b, c) likelihood weighting for P(-a | +b, -d): weight = product of P(evidence | parents).
+ev = {"B": True, "D": False}
+num = den = Fr(0)
+for x in [parse(s) for s in ["-a +b +c -d", "+a +b +c -d", "+a +b -c -d", "-a +b -c -d"]]:
+    w = 1
+    for v in ev:
+        w *= ch_p(v, ev[v], x)
+    den += w
+    num += w if not x["A"] else 0
+    print(f"(b)    sample {' '.join(('+' if x[v] else '-') + v.lower() for v in CH_ORDER)}:"
+          f"  w = P(+b|{'+' if x['A'] else '-'}a) P(-d|{'+' if x['C'] else '-'}c) = {w}")
+print(f"(c)    P(-a | +b,-d) ~ {num / den} = {float(num / den):.3f}")
+
+def ch_exact(query_var, query_val, evidence):
+    """Exact answer by enumerating all 16 worlds, for comparison."""
+    tot = hit = Fr(0)
+    for bits in range(16):
+        x = {v: bool(bits >> i & 1) for i, v in enumerate(CH_ORDER)}
+        if matches(x, evidence):
+            p = 1
+            for v in CH_ORDER:
+                p *= ch_p(v, x[v], x)
+            tot += p
+            hit += p if x[query_var] == query_val else 0
+    return hit / tot
+print(f"       exact P(-a | +b,-d) = {float(ch_exact('A', False, ev)):.3f}")
+```
+
+```text
+(a-i)  P(+c) ~ 5/8
+(a-ii) kept 3 of 8;  P(+c | +a,-d) ~ 2/3
+(b)    sample -a +b +c -d:  w = P(+b|-a) P(-d|+c) = 5/18
+(b)    sample +a +b +c -d:  w = P(+b|+a) P(-d|+c) = 1/6
+(b)    sample +a +b -c -d:  w = P(+b|+a) P(-d|-c) = 1/40
+(b)    sample -a +b -c -d:  w = P(+b|-a) P(-d|-c) = 1/24
+(c)    P(-a | +b,-d) ~ 5/8 = 0.625
+       exact P(-a | +b,-d) = 0.833
+```
+
+### What just happened
+
+Each algorithm reads the same samples differently.
+
+*Prior sampling* treats every sample as a draw from the joint, so $P(+c)$ is just the fraction with $+c$: 5 of 8.
+
+*Rejection sampling* for $P(+c \mid +a, -d)$ crosses out every sample that disagrees with *either* piece of evidence. Three survive, two of them have $+c$, so $2/3$. Notice that with only 8 samples, the estimate rests on 3. That's the rejection-sampling disease in miniature.
+
+*Likelihood weighting* never crosses anything out, because evidence is clamped; instead each sample carries a weight equal to the product of $P(\text{evidence} \mid \text{parents})$ over the *evidence* variables only. Here that's $P(+b \mid a) \cdot P(-d \mid c)$, using each sample's own values of $A$ and $C$. The non-evidence variables $A$ and $C$ contribute no factor of their own: they were sampled, and sampling already accounts for their probability. Then the estimate is weighted counting:
+
+$$\hat P(-a \mid +b, -d) = \frac{5/18 + 1/24}{5/18 + 1/6 + 1/40 + 1/24} = \frac{5}{8} = 0.625.$$
+
+The exact answer, by enumeration, is $5/6 \approx 0.833$. Four samples landed at $0.625$, which is about the size of error you should expect from four samples. The method is right; the sample is just small.
+
+Two more problems in the same recitation test the *rules* rather than the arithmetic. Part (d): which query suits likelihood weighting better, $P(D \mid A)$ or $P(A \mid D)$? And part (e): which of four sequences could Gibbs sampling have produced, with evidence $A = +a$?
+
+```python
+import random
+
+def lw_effective_samples(evidence, N, seed):
+    """Run LW on the chain; return the effective sample size (sum w)^2 / sum w^2."""
+    r = random.Random(seed)
+    s1 = s2 = 0.0
+    for _ in range(N):
+        x, w = {}, 1.0
+        for v in CH_ORDER:
+            if v in evidence:
+                x[v] = evidence[v]
+                w *= float(ch_p(v, x[v], x))
+            else:
+                x[v] = r.random() < float(ch_p(v, True, x))
+        s1 += w
+        s2 += w * w
+    return s1 * s1 / s2
+
+print(f"(d) LW, 1000 samples:  P(D | +a) effective samples = {lw_effective_samples({'A': True}, 1000, 7):.0f}"
+      f",   P(A | +d) effective samples = {lw_effective_samples({'D': True}, 1000, 7):.0f}")
+
+def could_be_gibbs(seq, evidence):
+    """Each step may change at most one variable, and never an evidence variable."""
+    states = [parse(s) for s in seq]
+    if not all(matches(x, evidence) for x in states):
+        return False
+    return all(sum(a[v] != b[v] for v in CH_ORDER) <= 1 for a, b in zip(states, states[1:]))
+
+SEQS = {1: ["+a -b -c +d", "+a -b -c +d", "+a -b +c +d"],
+        2: ["+a -b -c +d", "+a -b -c -d", "-a -b -c +d"],
+        3: ["+a -b -c +d", "+a -b -c -d", "+a +b -c -d"],
+        4: ["+a -b -c +d", "+a -b -c -d", "+a +b -c +d"]}
+for k, seq in SEQS.items():
+    print(f"(e) sequence {k}: could be Gibbs? {could_be_gibbs(seq, {'A': True})}")
+```
+
+```text
+(d) LW, 1000 samples:  P(D | +a) effective samples = 1000,   P(A | +d) effective samples = 595
+(e) sequence 1: could be Gibbs? True
+(e) sequence 2: could be Gibbs? False
+(e) sequence 3: could be Gibbs? True
+(e) sequence 4: could be Gibbs? False
+```
+
+For part (d), the effective sample size tells the story. With evidence $+a$ at the *top* of the chain, every sample gets the same weight $P(+a) = 1/4$, and every downstream variable is sampled *given* the evidence: all 1000 samples count fully. With evidence $+d$ at the *bottom*, $A$, $B$, $C$ are sampled from their priors, blind to $D$, and the weights $P(+d \mid c)$ swing between $1/6$ and $7/8$, so fewer samples effectively count. The one-sentence answer: $P(D \mid A)$, because likelihood weighting only lets evidence influence variables *downstream* of it. On this tiny chain the loss is modest; on a deep net with evidence at many leaves it is severe, as we saw with the alarm.
+
+For part (e), Gibbs has two fingerprints: the evidence never changes, and each step resamples one variable, so consecutive states differ in at most one place. Sequence 2 flips the evidence $A$; sequence 4 changes $B$ and $D$ in one step. Sequences 1 and 3 pass. Notice sequence 1's first step changes nothing at all. That's fine: resampling a variable can land on its old value.
+
+The next problem uses a different net: $B \to A \leftarrow D$, $A \to C$, $C \to E$, $B \to E$. The questions: in which orders may a sampler visit the variables? And given six samples, what do rejection sampling and likelihood weighting do with them? The last part swaps in a net where $D \to A$, $A \to C \leftarrow B$, $B \to E \leftarrow C$, and gives $P(+a \mid +d) = 0.2$, $P(+a \mid -d) = 0.4$.
+
+```python
+P4_PARENTS = {"A": "BD", "B": "", "C": "A", "D": "", "E": "BC"}
+
+def topological(order, parents):
+    """Valid sampling order: every parent is sampled before its child."""
+    return all(order.index(p) < order.index(v) for v in parents for p in parents[v])
+
+for order in ["DBCAE", "DEABC", "BACED", "DBACE", "BDACE"]:
+    print(f"(d) order {order}: valid? {topological(order, P4_PARENTS)}")
+
+def parse5(s):
+    return {t[1].upper(): t[0] == "+" for t in s.split(",")}
+SIX = [parse5(s) for s in ["+a,+b,-c,+d,-e", "+a,-b,+c,+d,+e", "-a,+b,+c,+d,-e",
+                           "+a,+b,+c,+d,+e", "+a,-b,-c,-d,+e", "-a,-b,+c,+d,+e"]]
+pm = lambda b: "+" if b else "-"
+kept = [x for x in SIX if x["E"]]
+print(f"(e) rejection, P(+b | +e): kept {len(kept)}, estimate {Fr(sum(x['B'] for x in kept), len(kept))}")
+print("(f) LW weights for P(+b | +e):", sorted({f"P(+e|{pm(x['B'])}b,{pm(x['C'])}c)" for x in kept}))
+# (g) the new net: A's only parent is D.  Evidence +a, so weight = P(+a | d).
+P_a_given_d = {True: 0.2, False: 0.4}
+lw = [(x["B"], P_a_given_d[x["D"]]) for x in SIX if x["A"]]
+print("(g) LW weights:", [w for _, w in lw],
+      f"  P(+b | +a) ~ {sum(w for b, w in lw if b) / sum(w for _, w in lw):.1f}")
+```
+
+```text
+(d) order DBCAE: valid? False
+(d) order DEABC: valid? False
+(d) order BACED: valid? False
+(d) order DBACE: valid? True
+(d) order BDACE: valid? True
+(e) rejection, P(+b | +e): kept 4, estimate 1/4
+(f) LW weights for P(+b | +e): ['P(+e|+b,+c)', 'P(+e|-b,+c)', 'P(+e|-b,-c)']
+(g) LW weights: [0.2, 0.2, 0.2, 0.4]   P(+b | +a) ~ 0.4
+```
+
+A sampler must visit parents before children, because each variable is drawn from $P(X \mid \text{parents})$ and the parents' values have to exist already. Here $A$ needs $B$ and $D$ first, $C$ needs $A$, and $E$ needs $B$ and $C$. That rules out $D,B,C,\ldots$ ($C$ before $A$), $D,E,\ldots$ ($E$ before its parents), and $B,A,\ldots$ ($A$ before $D$).
+
+Rejection sampling for $P(+b \mid +e)$ drops samples 1 and 3 ($-e$) and finds $+b$ in one of the remaining four: $1/4$. For likelihood weighting, a sample with $-e$ could never have been generated, since $E$ is clamped to $+e$. Each surviving sample's weight is $P(+e \mid b, c)$ for *its* parent values, and the three parent combinations that appear give the three weights in the list. Only the evidence's CPT ever appears in a weight; there's no $P(-e \mid \cdot)$, and no factor for $B$ or $C$.
+
+In part (g) the evidence is $+a$, so samples 3 and 6 couldn't have been generated, and each of the other four gets weight $P(+a \mid d)$: $0.2, 0.2, 0.2, 0.4$. The weight on $+b$ is $0.4$ out of $1.0$, so the estimate is $0.4$. (The weights happen to sum to exactly 1 here, which is a coincidence, not a rule. Always divide by the total.)
+
+The last problem, "Pac Pong," reuses the Chapter 10 net ($W \to M$, $W \to V \leftarrow T$, $T \to L$, $M \to C$, $V \to C$, $R \to C$) with evidence $+w, -t$, and shows you pairs of consecutive samples, in the order $R, W, T, V, M, L, C$. Which algorithms could have produced each pair? If rejection sampling gives up partway through, the rest of the sample reads "rejected."
+
+```python
+PONG_ORDER = "RWTVMLC"
+PONG_EV = {"W": True, "T": False}
+
+def parse_pong(s):
+    vals = s.split()
+    return {v: (None if t == "rejected" else t[0] == "+") for v, t in zip(PONG_ORDER, vals)}
+
+def rejection_ok(x):
+    """Rejection sampling stops at the FIRST evidence variable that disagrees."""
+    for v in PONG_ORDER:
+        if x[v] is None:
+            return False                             # stopped without a reason
+        if v in PONG_EV and x[v] != PONG_EV[v]:
+            return all(x[u] is None for u in PONG_ORDER[PONG_ORDER.index(v) + 1:])
+    return True
+
+def who_could(s1, s2):
+    a, b = parse_pong(s1), parse_pong(s2)
+    full = lambda x: None not in x.values()
+    agree = lambda x: full(x) and all(x[v] == val for v, val in PONG_EV.items())
+    algs = []
+    if full(a) and full(b): algs.append("prior")
+    if rejection_ok(a) and rejection_ok(b): algs.append("rejection")
+    if agree(a) and agree(b): algs.append("LW")
+    if agree(a) and agree(b) and sum(a[v] != b[v] for v in PONG_ORDER) <= 1: algs.append("Gibbs")
+    return algs or ["none"]
+
+PAIRS = [("+r +w +t -v +m +l +c", "-r -w -t +v -m +l +c"),
+         ("-r +w -t -v +m +l -c", "-r +w -t +v +m +l -c"),
+         ("-r +w +t rejected rejected rejected rejected", "-r +w -t rejected rejected rejected rejected"),
+         ("+r +w -t +v -m +l -c", "-r +w -t -v -m +l -c")]
+for i, (s1, s2) in enumerate(PAIRS, 1):
+    print(f"(e) pair {i}: {', '.join(who_could(s1, s2))}")
+```
+
+```text
+(e) pair 1: prior
+(e) pair 2: prior, rejection, LW, Gibbs
+(e) pair 3: none
+(e) pair 4: prior, rejection, LW
+```
+
+Pair 1 has a sample with $-w, +t$, which contradicts the evidence twice. Only prior sampling, which ignores evidence entirely, would produce it. Pair 2 agrees with the evidence and differs only in $V$, so every algorithm could produce it, Gibbs included. Pair 4 agrees with the evidence but changes both $R$ and $V$ at once, so it can't be a single Gibbs step, though the other three are fine. Pair 3 is the cute one. The first sample is a legitimate rejection: $+t$ contradicts $-t$, so the sampler stops right there. But the second sample has $-t$, which *agrees* with the evidence, so there was no reason to stop. No algorithm produces that.
+
+Then the follow-up from Chapter 10: the evidence was really $+t$. Which *sample collections* must be redone? Prior samples never looked at the evidence, so they can be reused; only the counting changes. Rejection, likelihood weighting and Gibbs all generate samples that are *consistent with the evidence they were given*, so all three must be redrawn.
+
+<div class="algo" markdown="1">
+**Algorithm card — Grading samples by hand**
+
+| Algorithm | Which samples can appear | How to estimate $P(q \mid e)$ |
+|---|---|---|
+| Prior | any complete sample | $N(q, e) / N(e)$, counting among matching samples |
+| Rejection | complete samples matching $e$, or stopped at the *first* mismatching evidence variable | $N(q, e)/N(e)$ over kept samples |
+| Likelihood weighting | complete, evidence always equal to $e$ | $\sum_{q} w / \sum w$, with $w = \prod_i P(e_i \mid \text{parents}(E_i))$ |
+| Gibbs | evidence equal to $e$; consecutive states differ in $\le 1$ variable | fraction of states (after burn-in) with $q$ |
+
+Sampling order: any topological order (parents first). Evidence changed: prior samples can be reused; rejection, LW, Gibbs samples must be redrawn.
+</div>
+
+<div class="trap" markdown="1">
+**Watch out (exam traps)**
+
+- A likelihood weight multiplies **only evidence CPT entries**, each evaluated at that sample's parent values. Non-evidence variables add no factor.
+- "Which query suits LW?" Pick the one whose evidence is *upstream* (at the roots): $P(D \mid A)$ beats $P(A \mid D)$.
+- Gibbs: no change to evidence, at most one variable changes per step (zero changes is allowed).
+- Rejection sampling stops at the *first* evidence mismatch; a sample marked "rejected" after evidence that agreed is impossible.
+- LW weights need not sum to 1. Divide by their total.
+</div>
+
 ## The whole chapter on one napkin
 
 - When the sum is too big, **sample and count**. Monte Carlo estimates are consistent: they converge to the truth as $N \to \infty$.
@@ -470,4 +729,5 @@ With 500 samples, rejection sampling kept two, so its "estimate" of $0.5$ is pur
 - **Likelihood weighting**: clamp evidence, sample the rest, weight by $\prod_i P(e_i \mid \text{parents})$. Nothing rejected, but evidence only influences downstream variables, and weights can degenerate.
 - **Gibbs sampling**: clamp evidence, start anywhere, repeatedly resample one variable from $P(X_i \mid \text{Markov blanket})$. Every variable sees all evidence. Discard burn-in; beware correlated samples and near-deterministic CPTs.
 - Markov blanket = parents + children + children's other parents.
+- Grading samples by hand: prior samples can be anything; rejection samples match the evidence or stop at the first mismatch; LW samples always carry the evidence and a weight that is a product of evidence CPT entries only; consecutive Gibbs states keep the evidence and differ in at most one variable. Sample in topological order.
 - On the alarm query $P(+b\mid+j,+m) = 0.284$: rejection keeps only about 0.2% of samples; LW's effective sample size is similarly small; Gibbs gets there with far fewer sweeps.

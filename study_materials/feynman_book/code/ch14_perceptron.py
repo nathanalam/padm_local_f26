@@ -158,3 +158,73 @@ for epoch in range(1, 11):
     w_avg = w_sum / count
     print(f"{epoch:5d}  {mistakes:8d}   {str(np.round(w, 2)):22s}  "
           f"{accuracy(w, Xte, yte):.3f}   {accuracy(w_avg, Xte, yte):.3f}")
+
+
+# ---- block 7 ----
+# --- Recitation 11, Wilson's perceptron: features [spin, angle], no bias ---
+shots = np.array([[-5, 1], [3, -2], [-2, -1], [4, 2]])
+labels = np.array([+1, -1, -1, +1])
+w0 = np.array([1, -1])
+print("(e) activation on shot 1:", int(np.dot(w0, shots[0])),
+      "-> predict", predict_binary(w0, shots[0]), " truth", labels[0])
+w1, _ = perceptron_step(w0, shots[0], labels[0])
+print("    weights after the update [w_spin, w_angle] =", w1)
+w_angle_only = np.array([0, 1])
+print("(f) w = [0, 1] predicts", [predict_binary(w_angle_only, f) for f in shots], " truth", labels.tolist())
+
+def perceptron_until_clean(F, y, max_epochs=5000):
+    """Run the binary perceptron from w = 0. Return the epoch of the first mistake-free pass, or None."""
+    w = np.zeros(F.shape[1])
+    for epoch in range(1, max_epochs + 1):
+        mistakes = 0
+        for f, t in zip(F, y):
+            w, m = perceptron_step(w, f, t)
+            mistakes += m
+        if mistakes == 0:
+            return epoch, w
+    return None, w
+
+def feature_report(points, y, names):
+    for name in names:
+        phi = maps[name]
+        F = np.array([phi(x1, x2) for x1, x2 in points], dtype=float)
+        epoch, w = perceptron_until_clean(F, y)
+        verdict = f"separates after {epoch} epochs" if epoch else "still making mistakes after 5000 epochs"
+        print(f"   {name:18s} {verdict}")
+
+maps = {"x1, x2":          lambda a, b: [a, b],
+        "x1, x2, 1":       lambda a, b: [a, b, 1],
+        "x1, x2, x1^2":    lambda a, b: [a, b, a * a],
+        "x1, x2, x1^2, 1": lambda a, b: [a, b, a * a, 1],
+        "x1, x2, x2^2, 1": lambda a, b: [a, b, b * b, 1]}
+# (g) plots, coordinates read off the figures
+plot1 = [(-2.5, 1.5), (-1.4, 1.5), (-1, 0.5), (0, -0.5), (1, 0.5), (1.5, 0.5), (2.3, 0), (-1, -1.5), (0.2, -2.2)]
+y1 = np.array([-1, +1, +1, +1, +1, +1, -1, -1, -1])
+plot2 = [(-2, 2), (-1, 2), (-2, 1), (-1, 1)]
+y2 = np.array([-1, -1, +1, +1])
+print("(g) plot 1 (parabola-shaped classes):")
+feature_report(plot1, y1, ["x1, x2", "x1, x2, 1", "x1, x2, x1^2", "x1, x2, x1^2, 1"])
+print("    plot 2 (two rows of points):")
+feature_report(plot2, y2, ["x1, x2", "x1, x2, 1", "x1, x2, x1^2", "x1, x2, x2^2, 1"])
+
+
+# ---- block 8 ----
+# --- Easter Island perceptron: samples (cost, popularity) -> enjoyed? First weight = bias. ---
+gifts = np.array([[1, 3], [1, -1.5], [2, 2], [3, 1], [4, 1]])
+enjoyed = np.array([-1, -1, +1, -1, +1])
+with_bias = np.c_[np.ones(5), gifts]
+for w in ([4, 1, 1], [2, -1, 1], [-2, 1, -1]):
+    right = sum(predict_binary(np.array(w), f) == t for f, t in zip(with_bias, enjoyed))
+    print(f"(a) w = {str(w):12s} classifies {right} of 5 correctly")
+x1, x2 = gifts[:, 0], gifts[:, 1]
+extra = {"|x1| + |x2|":        np.abs(x1) + np.abs(x2),
+         "x1 * x2":            x1 * x2,
+         "(x1 mod 2) * |x2|":  (x1 % 2) * np.abs(x2)}
+for name, x3 in extra.items():
+    epoch, w = perceptron_until_clean(np.c_[with_bias, x3], enjoyed)
+    print(f"(b) add x3 = {name:18s} x3 = {x3.tolist()}  ->",
+          f"separable (clean pass at epoch {epoch})" if epoch else "no clean pass in 5000 epochs")
+w = np.array([1, 2, 2, 0])
+f1 = np.array([1, 1, 3, 1 - 3])                   # [bias, x1, x2, x3 = x1 - x2] for sample 1
+print("(c) activation", int(w @ f1), "-> predict", predict_binary(w, f1), " truth -1;  new w =",
+      perceptron_step(w, f1, -1)[0])

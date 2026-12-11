@@ -320,3 +320,107 @@ for star in (False, True):
     print(("RRT* best cost:  " if star else "RRT  best cost:  ")
           + "".join(f"{c:8.2f}" if c else "    none" for c in costs))
 print(f"(for reference: grid A* at cell size 0.1 found {path_length(grid_astar(0.1)[0]):.2f})")
+
+
+# ---- block 10 ----
+def build_roadmap(V, r, skip_same_component):
+    """Connect every pair of samples within radius r by a free straight edge.
+    skip_same_component=True is the ORIGINAL PRM rule (never join two nodes that are
+    already connected); False is the simplified sPRM (Karaman & Frazzoli), which keeps them."""
+    n = len(V)
+    comp = list(range(n))                        # union-find over connected components
+    def find(i):
+        while comp[i] != i:
+            comp[i] = comp[comp[i]]; i = comp[i]
+        return i
+    adj = {i: {} for i in range(n)}
+    D = np.linalg.norm(V[:, None, :] - V[None, :, :], axis=2)
+    for i in range(n):
+        for j in np.argsort(D[i]):
+            j = int(j)
+            if j == i or j in adj[i]:
+                continue
+            if D[i, j] > r:
+                break
+            if skip_same_component and find(i) == find(j):
+                continue                         # original PRM: a path already exists, skip
+            if segment_free(V[i], V[j]):
+                adj[i][j] = adj[j][i] = float(D[i, j])
+                comp[find(i)] = find(j)
+    return adj
+
+print("   n   original PRM (skip same component)   sPRM (keep every free edge)")
+for n in (250, 1000, 2500):
+    rng = np.random.default_rng(5)
+    V = []
+    while len(V) < n:
+        q = rng.uniform(0, SIZE, 2)
+        if point_free(q):
+            V.append(q)
+    V = np.array(V)
+    row = []
+    for skip in (True, False):
+        adj = build_roadmap(V, 1.2, skip)
+        path = prm_query(V, adj, 10, START, GOAL)
+        edges = sum(len(e) for e in adj.values()) // 2
+        row.append(f"{edges:6d} edges, length {path_length(path):5.2f}")
+    print(f"{n:5d}   {row[0]:31s}      {row[1]}")
+
+
+# ---- block 11 ----
+def corner_turns(path):
+    """Heading change (degrees) at each interior vertex of a piecewise-straight path."""
+    out = []
+    for a, b, c in zip(path, path[1:], path[2:]):
+        h1 = math.atan2(b[1] - a[1], b[0] - a[0])
+        h2 = math.atan2(c[1] - b[1], c[0] - b[0])
+        out.append(abs(math.degrees((h2 - h1 + math.pi) % (2 * math.pi) - math.pi)))
+    return out
+
+def fly(x, y, th, omega, T, v=1.0, steps=8):
+    """Forward-simulate the fixed-wing model  x' = v cos th, y' = v sin th, th' = omega."""
+    pts, dt = [(x, y)], T / steps
+    for _ in range(steps):
+        x += v * math.cos(th) * dt; y += v * math.sin(th) * dt; th += omega * dt
+        pts.append((x, y))
+    return pts, (x, y, th)
+
+def kinodynamic_rrt(rng, w_max=1.0, T=0.6, tol=0.6, max_iter=20000):
+    """RRT whose steer only proposes FLYABLE edges: try a few admissible turn rates
+    |omega| <= w_max for time T and keep the one that ends closest to the sample."""
+    nodes, parent, ctrl = [(START[0], START[1], math.pi / 4)], [-1], [0.0]
+    xy = np.zeros((max_iter + 1, 2)); xy[0] = START
+    for it in range(1, max_iter + 1):
+        q_rand = np.array(GOAL) if rng.random() < 0.05 else rng.uniform(0, SIZE, 2)
+        i = int(np.argmin(np.linalg.norm(xy[:len(nodes)] - q_rand, axis=1)))
+        best = None
+        for omega in np.linspace(-w_max, w_max, 5):
+            pts, end = fly(*nodes[i], omega, T)
+            ok = all(segment_free(p, q) for p, q in zip(pts, pts[1:]))   # check the WHOLE trajectory
+            d = math.dist(end[:2], q_rand)
+            if ok and (best is None or d < best[0]):
+                best = (d, end, omega)
+        if best is None:
+            continue
+        nodes.append(best[1]); parent.append(i); ctrl.append(best[2]); xy[len(nodes) - 1] = best[1][:2]
+        if math.dist(best[1][:2], GOAL) <= tol:
+            path, j = [], len(nodes) - 1
+            while j != -1:
+                path.append(j); j = parent[j]
+            return path[::-1], nodes, parent, ctrl, it
+    return None, nodes, parent, ctrl, max_iter
+
+turns = corner_turns(p1)
+print(f"PRM path (query 1): {len(turns)} corners, sharpest heading jump {max(turns):.0f} deg")
+print("  quadrotor: stop, yaw, go -> flyable.  fixed-wing: a jump needs an infinite turn rate -> not flyable")
+path_ids, nodes, kparent, ctrl, iters = kinodynamic_rrt(np.random.default_rng(2))
+traj = [START]                                      # rebuild the flown trajectory, edge by edge
+for j in path_ids[1:]:
+    traj += fly(*nodes[kparent[j]], ctrl[j], 0.6)[0][1:]
+def max_turn_rate(pts, dt):
+    """Largest heading change between consecutive straight pieces, divided by the time step."""
+    return max(math.radians(t) for t in corner_turns(pts)) / dt
+print(f"kinodynamic RRT: reached goal after {iters} iterations, {len(nodes)} tree nodes, "
+      f"{len(path_ids) - 1} edges, flight time {0.6 * (len(path_ids) - 1):.1f}")
+print(f"  turn rate needed along the whole flown path: {max_turn_rate(traj, 0.6 / 8):.2f} rad/s (limit 1.00)")
+render([nodes[j][:2] for j in path_ids])

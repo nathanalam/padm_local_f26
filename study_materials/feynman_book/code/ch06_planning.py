@@ -275,3 +275,103 @@ for name, h in HEURISTICS:
         length, expanded = astar(init_n, goal_n, actions_n, h)
         row += f'{length:>17d}{expanded:>9d}'
     print(row)
+
+
+# ---- block 8 ----
+init2, goal2, actions2, _ = hanoi(2)
+plan2, _ = bfs_plan(init2, goal2, actions2)
+print('hanoi3p2d plan:', plan2)
+
+def blocks_world(blocks):
+    acts = []
+    for x in blocks:
+        acts.append(Action(f'pickup({x})',
+                           pre=frozenset({('clear', x), ('ontable', x), ('handempty',)}),
+                           add=frozenset({('holding', x)}),
+                           dele=frozenset({('clear', x), ('ontable', x), ('handempty',)})))
+        for y in blocks:
+            if y != x:
+                acts.append(Action(f'stack({x},{y})',
+                                   pre=frozenset({('holding', x), ('clear', y)}),
+                                   add=frozenset({('on', x, y), ('clear', x), ('handempty',)}),
+                                   dele=frozenset({('holding', x), ('clear', y)})))
+    start = frozenset({('ontable', b) for b in blocks} | {('clear', b) for b in blocks} | {('handempty',)})
+    return start, acts
+
+b_init, b_actions = blocks_world(['a', 'b'])
+b_goal = frozenset({('on', 'a', 'b'), ('ontable', 'b')})
+b_level, b_F, b_A = rpg(b_init, b_goal, b_actions)
+print('F0:', fmt(b_F[0]))
+for i in range(1, len(b_F)):
+    print(f'A{i - 1}:', [a.name for a in b_A[i - 1]])
+    print(f'F{i}: (new)', fmt(b_F[i] - b_F[i - 1]))
+print('h_FF =', h_ff(b_init, b_goal, b_actions, show_plan=True),
+      ' h_max =', h_max(b_init, b_goal, b_actions), ' h_add =', h_add(b_init, b_goal, b_actions),
+      ' true plan:', bfs_plan(b_init, b_goal, b_actions)[0])
+
+
+# ---- block 9 ----
+f = {k: (f'f{k}',) for k in range(1, 5)}                 # atoms ('f1',), ..., ('f4',)
+counter = [Action('a1', frozenset(), frozenset({f[1]}), frozenset()),
+           Action('a2', frozenset({f[1]}), frozenset({f[2]}), frozenset({f[1]})),
+           Action('a3', frozenset({f[1], f[2]}), frozenset({f[3]}), frozenset({f[1], f[2]})),
+           Action('a4', frozenset({f[1], f[2], f[3]}), frozenset({f[4]}), frozenset({f[1], f[2], f[3]}))]
+c_init, c_goal = frozenset(), frozenset(f.values())
+c_level, c_F, c_A = rpg(c_init, c_goal, counter)
+for i in range(1, len(c_F)):
+    print(f'A{i}: {[a.name for a in c_A[i - 1]]}  ->  F{i}: {fmt(c_F[i])}')
+print('h_FF =', h_ff(c_init, c_goal, counter, show_plan=True), ' h_max =', h_max(c_init, c_goal, counter),
+      ' h_add =', h_add(c_init, c_goal, counter))
+c_plan, _ = bfs_plan(c_init, c_goal, counter)
+print(f'optimal real plan ({len(c_plan)} steps):', ' '.join(c_plan))
+
+
+# ---- block 10 ----
+def robot_world(robots, objects, one_hand):
+    """Ground Go/Pick/Drop. With one_hand, Pick needs (EmptyHand r), Drop gives it back."""
+    locs, acts = ['L1', 'L2'], []
+    for r in robots:
+        hand = frozenset({('EmptyHand', r)}) if one_hand else frozenset()
+        for x in locs:
+            for y in locs:
+                if x != y:
+                    acts.append(Action(f'Go({r},{x},{y})', frozenset({('At', r, x)}),
+                                       frozenset({('At', r, y)}), frozenset({('At', r, x)})))
+            for o in objects:
+                acts.append(Action(f'Pick({r},{o},{x})', frozenset({('At', r, x), ('At', o, x)}) | hand,
+                                   frozenset({('Holding', r, o)}), frozenset({('At', o, x)}) | hand))
+                acts.append(Action(f'Drop({r},{o},{x})', frozenset({('At', r, x), ('Holding', r, o)}),
+                                   frozenset({('At', o, x)}) | hand, frozenset({('Holding', r, o)})))
+    start = {('At', r, 'L1') for r in robots} | {('At', o, 'L1') for o in objects}
+    if one_hand:
+        start |= {('EmptyHand', r) for r in robots}
+    return frozenset(start), frozenset({('At', o, 'L2') for o in objects}), acts
+
+for label, robots, one_hand in [('1 robot, original operators ', ['R1'], False),
+                                ('1 robot, with (EmptyHand)   ', ['R1'], True),
+                                ('2 robots, (EmptyHand ?r)    ', ['R1', 'R2'], True)]:
+    s0, g, acts = robot_world(robots, ['o1', 'o2'], one_hand)
+    p, _ = bfs_plan(s0, g, acts)
+    print(f'{label} {len(p)} steps:', ' '.join(p))
+
+
+# ---- block 11 ----
+people = ['Emily', 'Joe', 'Ann', 'Bob']
+job = {('Emily', 'lawyer'), ('Joe', 'actor'), ('Joe', 'doctor'), ('Ann', 'surgeon'),
+       ('Ann', 'doctor'), ('Bob', 'lawyer')}
+customer = {('Ann', 'Bob'), ('Joe', 'Ann')}           # (x, y): x is a customer of y
+boss = {('Bob', 'Emily')}                             # (x, y): x is the boss of y
+jobs = {j for _, j in job}
+w = lambda u, j: (u, j) in job
+sentences = {
+    '1 Emily is a surgeon or a lawyer':       w('Emily', 'surgeon') or w('Emily', 'lawyer'),
+    '2 Joe is an actor with another job':     w('Joe', 'actor') and any(j != 'actor' and w('Joe', j) for j in jobs),
+    '3 all surgeons are doctors':             all(not w(u, 'surgeon') or w(u, 'doctor') for u in people),
+    '4 Joe has no lawyer':                    not any(('Joe', u) in customer and w(u, 'lawyer') for u in people),
+    '5 Emily has a boss who is a lawyer':     any((u, 'Emily') in boss and w(u, 'lawyer') for u in people),
+    '6 a lawyer whose customers are doctors': any(w(u, 'lawyer') and all(not (x, u) in customer or w(x, 'doctor')
+                                                                        for x in people) for u in people),
+    '7 every surgeon has a lawyer':           all(not w(u, 'surgeon') or any(w(x, 'lawyer') and (u, x) in customer
+                                                                            for x in people) for u in people)}
+for text, truth in sentences.items():
+    print(f'{text:40s} {truth}')

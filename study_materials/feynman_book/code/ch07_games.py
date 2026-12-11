@@ -362,3 +362,133 @@ root = mcts(board, 3000, random.Random(0))
 for c in sorted(root.children, key=lambda c: -c.N):
     print(f"move {c.move}: visits {c.N:4d}  avg score for x {c.U / c.N:.2f}  minimax value {mm_value(c.board):+d}")
 print("MCTS plays the most-visited move:", max(root.children, key=lambda c: c.N).move)
+
+
+# ---- block 13 ----
+PACMAN = [[2, 8, 10], [0, 9], [3, 4, 7], [1, 6]]
+pac_leaves = [x for kid in PACMAN for x in kid]           # A..J, all values distinct
+print('X, Y, Z, Q =', [minimax(kid, False, {'leaves': 0}) for kid in PACMAN],
+      ' root =', minimax(PACMAN, True, {'leaves': 0}))
+pac_stats = {'seen': []}
+alphabeta(PACMAN, True, -math.inf, math.inf, pac_stats)
+print('pruned leaves:', [name for name, v in zip('ABCDEFGHIJ', pac_leaves) if v not in pac_stats['seen']])
+
+
+# ---- block 14 ----
+def unsure(x, q, shift=5):
+    """A leaf from the faulty evaluator: true value x (prob 1-q) or x - shift (prob q)."""
+    return ("chance", [(1 - q, x), (q, x - shift)])
+
+seen_tree = ("max", [("min", [2, 8]), ("min", [0])])
+for q in (0.5, 0.2):
+    chance_tree = transform(seen_tree, lambda x: unsure(x, q))      # leaves become chance nodes
+    flat_tree = transform(seen_tree, lambda x: value(unsure(x, q)))  # leaves become expectations
+    print(f"q={q}: new leaf values {sorted(x - s for x in (2, 8, 0) for s in (0, 5))}")
+    print(f"       replace 0, 2, 8 by {[round(value(unsure(x, q)), 2) for x in (0, 2, 8)]}; "
+          f"root {round(value(chance_tree), 2)} vs {round(value(flat_tree), 2)}; "
+          f"best move {best_root_child(chance_tree)} (original tree: {best_root_child(seen_tree)})")
+
+
+# ---- block 15 ----
+from fractions import Fraction
+from itertools import product
+
+def leaf(name, v):
+    return ("leaf", name, v)
+
+def bounded_search(node, alpha, beta, lo, hi, seen):
+    """Value of a labeled tree, pruning with alpha/beta AND the leaf bounds [lo, hi].
+    Strict tests: never prune on equality. Appends every visited node's name to `seen`."""
+    kind, name, body = node
+    seen.append(name)
+    if kind == "leaf":
+        return body
+    if kind in ("max", "min"):
+        v = -math.inf if kind == "max" else math.inf
+        for kid in body:
+            x = bounded_search(kid, alpha, beta, lo, hi, seen)
+            if kind == "max":
+                v = max(v, x)
+                if v > beta: return v
+                alpha = max(alpha, v)
+            else:
+                v = min(v, x)
+                if v < alpha: return v
+                beta = min(beta, v)
+        return v
+    if kind == "chance":
+        total, rest = 0, 1                       # rest = probability of children not yet seen
+        for p, kid in body:
+            rest -= p
+            # This child only matters if it can lift the average above alpha or below beta,
+            # even when every unseen sibling is as extreme as possible.
+            a_k = (alpha - total - rest * hi) / p
+            b_k = (beta - total - rest * lo) / p
+            total += p * bounded_search(kid, a_k, b_k, lo, hi, seen)
+            if total + rest * hi < alpha: return total + rest * hi     # can't reach alpha
+            if total + rest * lo > beta: return total + rest * lo      # can't get below beta
+        return total
+    vals, mid = [], len(body) // 2               # "median": the middle child's value
+    for kid in body:
+        vals.append(bounded_search(kid, -math.inf, math.inf, lo, hi, seen))
+        missing = len(body) - len(vals)
+        upper = sorted(vals + [hi] * missing)[mid]   # best case for the unseen children
+        lower = sorted(vals + [lo] * missing)[mid]   # worst case
+        if upper < alpha: return upper
+        if lower > beta: return lower
+    return sorted(vals)[mid]
+
+def exp_tree(leaves, p):
+    """MAX over chance nodes M, N; each has two MIN children over two leaves (named A..H)."""
+    names, kids = iter("ABCDEFGH"), []
+    for c, cname in enumerate("MN"):
+        mins = [("min", f"{cname}{k + 1}", [leaf(next(names), leaves[4 * c + 2 * k + j]) for j in range(2)])
+                for k in range(2)]
+        kids.append(("chance", cname, [(p, mins[0]), (1 - p, mins[1])]))
+    return ("max", "root", kids)
+
+def all_names(node):
+    return [node[1]] + ([] if node[0] == "leaf" else
+                        [n for kid in node[2] for n in all_names(kid[1] if node[0] == "chance" else kid)])
+
+def pruned(tree, lo=0, hi=10):
+    seen = []
+    v = bounded_search(tree, -math.inf, math.inf, lo, hi, seen)
+    return v, [n for n in all_names(tree) if n not in seen]
+
+p8 = Fraction(4, 5)
+t = exp_tree([5, 3, 9, 10, 5, 0, 8, 5], p8)
+print("(a) M =", float(bounded_search(t[2][0], -math.inf, math.inf, 0, 10, [])),
+      " N =", float(bounded_search(t[2][1], -math.inf, math.inf, 0, 10, [])),
+      " root =", float(pruned(t)[0]))
+print("(b) pruned:", pruned(t)[1])
+most = max(len(pruned(exp_tree(ls, p8))[1]) for ls in product((0, 5, 10), repeat=8))
+example = next(ls for ls in product((10, 5, 0), repeat=8) if len(pruned(exp_tree(ls, p8))[1]) == most)
+print("(c) most nodes ever pruned:", most, " e.g. leaves", example, "->", pruned(exp_tree(example, p8))[1])
+for p in [Fraction(1, 5), Fraction(3, 10), Fraction(1, 3), Fraction(7, 20), Fraction(1, 2), Fraction(9, 10)]:
+    v, gone = pruned(exp_tree([5, 3, 9, 10, 1, 0, 8, 5], p))
+    print(f"(d) p={str(p):5s} M={float(3 * p + 9 * (1 - p)):.2f}  N can reach {float(p * 1 + (1 - p) * 10):.2f}"
+          f"  pruned leaves: {[n for n in gone if n in 'ABCDEFGH']}")
+
+
+# ---- block 16 ----
+def median_tree(X, Y):
+    groups = [("A", 10, "B", 5, "C", X), ("D", 0, "E", 6, "F", 8),
+              ("G", 5, "H", 0, "I", 9), ("J", 6, "K", Y, "L", 7)]
+    return ("max", "root", [("median", f"P{k + 1}", [leaf(g[i], g[i + 1]) for i in (0, 2, 4)])
+                            for k, g in enumerate(groups)])
+
+def median_leaves_pruned(X, Y):
+    v, gone = pruned(median_tree(X, Y))
+    return v, [n for n in gone if len(n) == 1]
+
+print("(a) X=1, Y=2: root =", median_leaves_pruned(1, 2)[0])
+runs = {(X, Y): median_leaves_pruned(X, Y) for X in range(11) for Y in range(11)}
+print("(b) possible root values:", sorted({v for v, _ in runs.values()}))
+always = set.intersection(*(set(g) for _, g in runs.values()))
+print("(c) pruned for every X, Y:", sorted(always))
+most = max(len(g) for _, g in runs.values())
+winners = [xy for xy, (_, g) in runs.items() if len(g) == most]
+print(f"(d) most leaves pruned: {most}, namely {sorted(runs[winners[0]][1])}")
+print("    X values that allow it:", sorted({X for X, _ in winners}))
+print("    Y values that allow it:", sorted({Y for _, Y in winners}))

@@ -229,3 +229,82 @@ for name, hf, w in [("h = 0 (UCS)", h_zero, 1), ("misplaced tiles", h_misplaced,
         node, expanded = best_first(Puzzle(s), lambda n: n.g + w * hf(n.state))
         lengths.append(node.g); total += len(expanded)
     print(f"{name:22s} {total / len(starts):10,.0f}     {lengths}")
+
+
+# ---- block 6 ----
+from itertools import combinations, product
+from collections import deque
+from math import comb
+
+ROWS, COLS = 3, 4
+CELLS = [(r, c) for r in range(ROWS) for c in range(COLS)]
+GHOSTS = [(1, 1), (1, 2), (1, 3)]          # three ghosts in a row (they never move)
+MOVES = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+
+def pac_step(pacs, ghosts, moves):
+    """Apply one joint move. Walls (grid edge) block a move; Pacmen whose
+    targets collide stay where they are. Ghosts under a Pacman are eaten."""
+    pacs = list(pacs)
+    target = []
+    for (r, c), (dr, dc) in zip(pacs, moves):
+        nr, nc = r + dr, c + dc
+        target.append((nr, nc) if 0 <= nr < ROWS and 0 <= nc < COLS else (r, c))
+    while len(set(target)) < len(target):              # collision: those Pacmen don't move
+        clash = {t for t in target if target.count(t) > 1}
+        target = [p if t in clash else t for p, t in zip(pacs, target)]
+    return frozenset(target), ghosts - frozenset(target)
+
+def pac_states(P):
+    """Every legal state: P indistinguishable Pacmen + which ghosts are still alive."""
+    out = []
+    for pacs in combinations(CELLS, P):
+        for k in range(len(GHOSTS) + 1):
+            for alive in combinations(GHOSTS, k):
+                if not set(pacs) & set(alive):          # no Pacman standing on a live ghost
+                    out.append((frozenset(pacs), frozenset(alive)))
+    return out
+
+def pac_true_costs(P):
+    """h*(s) for every state: BFS backwards from all goal states (no ghosts left)."""
+    states = pac_states(P)
+    succ = {s: {pac_step(sorted(s[0]), s[1], m) for m in product(MOVES, repeat=P)} for s in states}
+    pred = {s: [] for s in states}
+    for s in states:
+        for t in succ[s]:
+            pred[t].append(s)
+    hstar = {s: 0 for s in states if not s[1]}
+    queue = deque(hstar)
+    while queue:
+        t = queue.popleft()
+        for s in pred[t]:
+            if s not in hstar:
+                hstar[s] = hstar[t] + 1
+                queue.append(s)
+    return states, succ, hstar
+
+def md(a, b): return abs(a[0] - b[0]) + abs(a[1] - b[1])
+
+def audit(P, heuristics):
+    states, succ, hstar = pac_true_costs(P)
+    G = len(GHOSTS)
+    size = COLS * ROWS * 2 ** G if P == 1 else comb(ROWS * COLS, P) * 2 ** G
+    print(f"P={P}: formula says {size} states ({len(states)} legal: no Pacman on a live ghost)")
+    for name, h in heuristics:
+        over = [s for s in states if h(s) > hstar[s]]
+        jumps = [(s, t) for s in states for t in succ[s] if h(s) > 1 + h(t)]
+        verdict = {(True, True): "both", (True, False): "admissible only",
+                   (False, True): "consistent only", (False, False): "neither"}[(not over, not jumps)]
+        line = f"  {name:34s} {verdict}"
+        if over:
+            s = max(over, key=lambda s: h(s) - hstar[s])
+            line += f"  e.g. Pacmen {sorted(s[0])}, ghosts {sorted(s[1])}: h={h(s):g} > h*={hstar[s]}"
+        print(line)
+
+nearest = lambda pacs, ghosts: [min(md(p, g) for g in ghosts) for p in pacs]
+audit(1, [("(ii)  sum of distances to ghosts", lambda s: sum(md(p, g) for p in s[0] for g in s[1])),
+          ("(iii) #ghosts x max distance", lambda s: len(s[1]) * max([md(p, g) for p in s[0] for g in s[1]], default=0)),
+          ("(iv)  #ghosts left", lambda s: len(s[1]))])
+audit(3, [("(ii)  max over Pacmen of nearest", lambda s: max(nearest(s[0], s[1])) if s[1] else 0),
+          ("(iii) min over Pacmen of nearest", lambda s: min(nearest(s[0], s[1])) if s[1] else 0),
+          ("(iv)  #ghosts left", lambda s: len(s[1])),
+          ("(v)   #ghosts left / P", lambda s: len(s[1]) / 3)])

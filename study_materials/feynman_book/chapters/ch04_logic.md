@@ -803,6 +803,291 @@ Grounding over a finite domain: $\forall \to \bigwedge$, $\exists\to\bigvee$. A 
 - **Databases and the semantic web** — query languages like SQL and Datalog are fragments of first-order logic; Datalog evaluation is essentially forward chaining over Horn rules.
 </div>
 
+## 4.11 Recitation workout: entailment and CNF by hand
+
+### The puzzle
+
+Recitation 4 drills the two skills this chapter built: deciding entailment, and grinding a sentence into CNF. Here are its problems. Try each on paper first.
+
+1. Hypothesis $H_1: Y \Leftrightarrow (X_1 \vee X_2)$. Sentences $S_1: (X_1\wedge X_2)\Rightarrow Y$ and $S_2: (\neg X_1 \vee X_2) \Rightarrow Y$. Does $H_1 \models S_1$? Does $H_1 \models S_2$?
+2. You own a solver $\mathrm{SAT}(s)$. Which expression is true exactly when $H_2 \models S_1$ and $H_2 \models S_2$: $\mathrm{SAT}(H_2\wedge\neg(S_1\wedge S_2))$, $\mathrm{SAT}(\neg H_2\vee(S_1\wedge S_2))$, $\neg\mathrm{SAT}(H_2\wedge\neg(S_1\wedge S_2))$, or $\neg\mathrm{SAT}(\neg H_2\vee(S_1\wedge S_2))$?
+3. Is $(X\vee Y)\models Y$? Is $\neg X\vee(Y\wedge Z)\models (X\Rightarrow Y)$? Is $((\mathit{Food}\Rightarrow \mathit{Party})\vee(\mathit{Drinks}\Rightarrow \mathit{Party}))\Rightarrow((\mathit{Food}\wedge \mathit{Drinks})\Rightarrow \mathit{Party})$ valid?
+4. Convert to CNF: (a) $(p\Leftrightarrow q)\Rightarrow(\neg p\wedge r)$, (b) $(p\vee q)\wedge(p\wedge r)$, (c) $(p\Rightarrow q)\Rightarrow r$.
+
+### The code
+
+```python
+# Recitation 4, problem 2: which sentences does a hypothesis entail?
+S1 = Implies(And('X1', 'X2'), 'Y')
+S2 = Implies(Or(Not('X1'), 'X2'), 'Y')
+H1 = Iff('Y', Or('X1', 'X2'))
+TF = lambda b: 'T' if b else 'F'
+print('Y X1 X2 | S1 S2   (only the models of H1)')
+for m in all_models({'Y', 'X1', 'X2'}):
+    if pl_true(H1, m):
+        print(f"{TF(m['Y'])} {TF(m['X1']):>2} {TF(m['X2']):>2} | {TF(pl_true(S1, m)):>2} {TF(pl_true(S2, m)):>2}")
+print('H1 |= S1:', tt_entails(H1, S1), '  H1 |= S2:', tt_entails(H1, S2))
+
+# Part (b): which SAT-solver expression decides "H2 |= S1 and H2 |= S2"?
+options = {
+    'SAT(H & ~(S1 & S2))':  lambda H: satisfiable(And(H, Not(And(S1, S2)))),
+    'SAT(~H | (S1 & S2))':  lambda H: satisfiable(Or(Not(H), And(S1, S2))),
+    '~SAT(H & ~(S1 & S2))': lambda H: not satisfiable(And(H, Not(And(S1, S2)))),
+    '~SAT(~H | (S1 & S2))': lambda H: not satisfiable(Or(Not(H), And(S1, S2))),
+}
+candidates = [H1, 'Y', And('X1', Not('Y')), Iff('Y', 'X1')]
+truth = [tt_entails(H, S1) and tt_entails(H, S2) for H in candidates]
+print('truth for 4 candidate H2s :', truth)
+for name, f in options.items():
+    got = [f(H) for H in candidates]
+    print(f'{name:22s}    : {got}' + ('  <- correct' if got == truth else ''))
+
+# Additional problems 5.1
+print('(X | Y) |= Y            :', tt_entails(Or('X', 'Y'), 'Y'))
+print('~X | (Y & Z) |= X => Y  :', tt_entails(Or(Not('X'), And('Y', 'Z')), Implies('X', 'Y')))
+party = Implies(Or(Implies('Food', 'Party'), Implies('Drinks', 'Party')),
+                Implies(And('Food', 'Drinks'), 'Party'))
+print('party sentence valid    :', valid(party))
+```
+
+```text
+Y X1 X2 | S1 S2   (only the models of H1)
+T  T  T |  T  T
+T  T  F |  T  T
+T  F  T |  T  T
+F  F  F |  T  F
+H1 |= S1: True   H1 |= S2: False
+truth for 4 candidate H2s : [False, True, False, False]
+SAT(H & ~(S1 & S2))       : [True, False, True, True]
+SAT(~H | (S1 & S2))       : [True, True, True, True]
+~SAT(H & ~(S1 & S2))      : [False, True, False, False]  <- correct
+~SAT(~H | (S1 & S2))      : [False, False, False, False]
+(X | Y) |= Y            : False
+~X | (Y & Z) |= X => Y  : True
+party sentence valid    : True
+```
+
+```python
+def drop_subsumed(clauses):
+    """If clause A is a subset of clause B, B is redundant: whenever A holds, B holds."""
+    return [c for c in clauses if not any(d < c for d in clauses)]
+
+p, q, r = 'p', 'q', 'r'
+for name, s in [('(a)', Implies(Iff(p, q), And(Not(p), r))),
+                ('(b)', And(Or(p, q), And(p, r))),
+                ('(c)', Implies(Implies(p, q), r))]:
+    raw = to_cnf(s)
+    print(f'{name} {show(s)}')
+    print(f'    CNF: {show_cnf(raw)}   simplified: {show_cnf(drop_subsumed(raw))}')
+```
+
+```text
+(a) ((p <=> q) => (~p & r))
+    CNF: (p | q | r) (~p | ~q) (~p | ~q | r)   simplified: (p | q | r) (~p | ~q)
+(b) ((p | q) & (p & r))
+    CNF: (p | q) (p) (r)   simplified: (p) (r)
+(c) ((p => q) => r)
+    CNF: (p | r) (~q | r)   simplified: (p | r) (~q | r)
+```
+
+### What just happened
+
+**Problem 1.** To test $H_1 \models S$, you only need the rows where $H_1$ is true; a row where $H_1$ is false can't be a counterexample. $H_1$ has four models. $S_1$ is true in all four, so $H_1\models S_1$. $S_2$ fails in the last one, $Y$ false and $X_1, X_2$ false: there $\neg X_1\vee X_2$ is true but $Y$ is false. One counterexample is enough: $H_1 \not\models S_2$.
+
+**Problem 2.** First, "$H\models S_1$ and $H\models S_2$" is the same as $H\models S_1\wedge S_2$: the models of $H$ sit inside both sets exactly when they sit inside the intersection. Then use the most useful sentence in the chapter: entailment holds iff $H\wedge\neg(S_1\wedge S_2)$ is *unsatisfiable*, so the answer is $\neg\mathrm{SAT}(H_2\wedge\neg(S_1\wedge S_2))$. The code tried all four expressions on four different hypotheses, and only that one agrees with the truth table every time. The second option tests whether $H\Rightarrow(S_1\wedge S_2)$ is *satisfiable*, which is almost always true and proves nothing; validity is what you'd need.
+
+**Problem 3.** $(X\vee Y)\not\models Y$: the counterexample is $X$ true, $Y$ false. $\neg X\vee(Y\wedge Z)\models X\Rightarrow Y$: to break it you'd need $X$ true and $Y$ false, and that makes the left side false. The party sentence is valid. In CNF both sides become the same clause, $\neg \mathit{Food}\vee\neg \mathit{Drinks}\vee \mathit{Party}$, so the sentence has the form $P\Rightarrow P$.
+
+**Problem 4.** Our `to_cnf` follows the same four steps as the recitation's solution, then `drop_subsumed` does the last cleanup a human does by eye. For (a), distributing produces $(p\vee q\vee r)$, $(\neg p\vee\neg q)$, and $(\neg p\vee\neg q\vee r)$ (the tautologies $p\vee\neg p$ and $\neg q\vee q\vee r$ were already dropped). The third clause contains the second, so it's redundant: whenever $(\neg p\vee\neg q)$ holds, so does the longer clause. Final answer $(p\vee q\vee r)\wedge(\neg p\vee\neg q)$, matching the solution. For (b), the sentence is already CNF, $(p\vee q)\wedge p\wedge r$, and $(p)$ subsumes $(p\vee q)$, leaving $p\wedge r$. For (c), $(p\vee r)\wedge(\neg q\vee r)$.
+
+<div class="algo" markdown="1">
+**Algorithm card — entailment and CNF, exam version**
+
+1. $\alpha\models\beta$: check only the rows where $\alpha$ is true; one row with $\beta$ false is a counterexample.
+2. With a SAT solver: $\alpha\models\beta \iff \neg\mathrm{SAT}(\alpha\wedge\neg\beta)$. And $\alpha\models\beta_1 \wedge \alpha\models\beta_2 \iff \alpha\models\beta_1\wedge\beta_2$.
+3. Valid: $\neg\mathrm{SAT}(\neg\alpha)$, or convert to a form like $P\Rightarrow P$.
+4. CNF: kill $\Leftrightarrow$, kill $\Rightarrow$, push $\neg$ in, distribute $\vee$ over $\wedge$. Then clean up:
+
+$$(A\vee\neg A\vee\cdots)\ \text{drop (tautology)} \qquad C\subseteq C' \Rightarrow \text{drop } C' \ \text{(subsumption)}$$
+</div>
+
+## 4.12 Recitation workout: DPLL from a partial assignment
+
+### The puzzle
+
+Here's a DPLL question in the recitation's style. The sentence is
+
+$$(A\vee\neg B\vee D)\wedge(\neg A\vee B\vee E)\wedge(A\vee\neg C\vee\neg F)\wedge(B\vee C\vee F)\wedge(\neg C\vee\neg D\vee\neg E)\wedge(D\vee E\vee F),$$
+
+and DPLL has already assigned $A$ = False, $B$ = True. Which symbol is now pure? What do you set it to? Which clause is a unit clause? And is there a satisfying assignment? Plus a conceptual one: can assigning a pure symbol ever *create* a new unit clause?
+
+The method on paper is always the same: plug in the assignment, cross out satisfied clauses, delete false literals from the others, then look at what's left. Let's make the computer show its scratch work.
+
+### The code
+
+```python
+def dpll_status(clauses, model):
+    """One line per clause: satisfied, or what's left of it. Then pure literals and unit clauses."""
+    for i, c in enumerate(clauses, 1):
+        v = clause_value(c, model)
+        rest = [l for l in c if l.lstrip('-') not in model]
+        print(f'   ({i}) {show_clause(c):18s}', 'satisfied' if v is True else
+              'FALSE' if v is False else f'-> {show_clause(rest)}' + ('  UNIT' if len(rest) == 1 else ''))
+    open_syms = sorted({l.lstrip('-') for c in clauses for l in c} - set(model))
+    pure = [s for s in open_syms if len({l.startswith('-') for c in clauses
+            if clause_value(c, model) is not True for l in c if l.lstrip('-') == s}) == 1]
+    print('   pure symbols:', pure or 'none')
+
+S = [frozenset(c) for c in (['A', '-B', 'D'], ['-A', 'B', 'E'], ['A', '-C', '-F'],
+                            ['B', 'C', 'F'], ['-C', '-D', '-E'], ['D', 'E', 'F'])]
+model = {'A': False, 'B': True}
+for step, extra in [('start: A=F, B=T', {}), ('pure symbol C -> set C=F', {'C': False}),
+                    ('unit clause (1) -> set D=T', {'D': True})]:
+    model = {**model, **extra}
+    print(step)
+    dpll_status(S, model)
+
+# Part (c): can assigning a pure symbol ever CREATE a unit clause?  Try 3000 random cases.
+rng = random.Random(4)
+created = tested = 0
+for trial in range(3000):
+    cl = [frozenset(c) for c in random_3sat(5, 8, rng.random())]
+    partial = {f'x{v}': rng.random() < 0.5 for v in rng.sample(range(5), rng.randint(0, 2))}
+    s, val = find_pure_symbol(sorted({l.lstrip('-') for c in cl for l in c} - set(partial)), cl, partial)
+    if s is None:
+        continue
+    units = lambda m: {c for c in cl if clause_value(c, m) is None
+                       and sum(l.lstrip('-') not in m for l in c) == 1}
+    tested += 1
+    created += bool(units({**partial, s: val}) - units(partial))
+print(f'pure-symbol assignments tried: {tested}, new unit clauses created: {created}')
+```
+
+```text
+start: A=F, B=T
+   (1) (A | ~B | D)       -> (D)  UNIT
+   (2) (~A | B | E)       satisfied
+   (3) (A | ~C | ~F)      -> (~C | ~F)
+   (4) (B | C | F)        satisfied
+   (5) (~C | ~D | ~E)     -> (~C | ~D | ~E)
+   (6) (D | E | F)        -> (D | E | F)
+   pure symbols: ['C']
+pure symbol C -> set C=F
+   (1) (A | ~B | D)       -> (D)  UNIT
+   (2) (~A | B | E)       satisfied
+   (3) (A | ~C | ~F)      satisfied
+   (4) (B | C | F)        satisfied
+   (5) (~C | ~D | ~E)     satisfied
+   (6) (D | E | F)        -> (D | E | F)
+   pure symbols: ['D', 'E', 'F']
+unit clause (1) -> set D=T
+   (1) (A | ~B | D)       satisfied
+   (2) (~A | B | E)       satisfied
+   (3) (A | ~C | ~F)      satisfied
+   (4) (B | C | F)        satisfied
+   (5) (~C | ~D | ~E)     satisfied
+   (6) (D | E | F)        satisfied
+   pure symbols: none
+pure-symbol assignments tried: 1875, new unit clauses created: 0
+```
+
+### What just happened
+
+After $A$ = F, $B$ = T, clauses (2) and (4) are satisfied and crossed out. Among what's left, $C$ appears only as $\neg C$ (in (3) and (5)), so **$C$ is pure**, and we set **$C$ = False** to make those literals true. Clause (1) has lost both $A$ and $\neg B$ and has only $D$ left: it is a **unit clause** (it was one even before we touched $C$), so **$D$ = True** is forced. Then every clause is satisfied, whatever $E$ and $F$ are. So **yes, it's satisfiable** with $A$ = F, $B$ = T.
+
+Notice the middle step: after $C$ = F, the status lists $D$, $E$, $F$ as pure too, *and* $D$ as a unit. Both rules agree here, and either one may fire first, depending on the order your DPLL checks them (ours checks pure symbols first). On an exam, follow whatever order the question specifies.
+
+And the conceptual question: **no**, a pure-symbol assignment can never create a unit clause. Setting a pure symbol only ever makes literals *true* (that's the whole point of choosing its sign), so every clause it touches becomes satisfied and disappears. It never shortens a clause, and a clause has to get shorter to become a unit. The random test agrees: 1,875 pure-symbol assignments, zero new unit clauses. Compare unit propagation, which assigns a symbol that may appear with the *other* sign elsewhere, shortening those clauses; that's how one unit clause sets off a chain of others (remember the Taylor Swift trace).
+
+<div class="algo" markdown="1">
+**Algorithm card — DPLL by hand**
+
+1. Apply the current assignment. Cross out every clause with a true literal. Delete false literals from the rest.
+2. Empty clause left? Backtrack. No clauses left? SAT (unassigned symbols are free).
+3. **Pure symbol:** appears with only one sign in the *remaining* clauses. Set it to make that sign true. (Never creates a unit clause: it only satisfies clauses.)
+4. **Unit clause:** a remaining clause with one literal. Set that literal true. (Not "terminate", not "set to False": set the remaining *literal* true.)
+5. Otherwise branch.
+</div>
+
+## 4.13 Recitation workout: encoding map coloring
+
+### The puzzle
+
+The last recitation problem is about *writing* a KB, the skill you need before any solver can help. Color three mutually adjacent regions X, Y, Z (a triangle) with Red, Green, Blue so that neighbors differ. What symbols do you need, and what sentences?
+
+The natural choice is one symbol per (node, color) pair: $X_R$ means "X is red". That's 3 × 3 = 9 symbols, and in general $n\cdot c$ for $n$ nodes and $c$ colors. Then three kinds of constraint:
+
+- **At least one color per node:** $(X_R\vee X_G\vee X_B)\wedge(Y_R\vee Y_G\vee Y_B)\wedge(Z_R\vee Z_G\vee Z_B)$. Note the pattern: $\vee$ inside, $\wedge$ between.
+- **Neighbors differ:** for X and Y, $\neg(X_R\wedge Y_R)\wedge\neg(X_G\wedge Y_G)\wedge\neg(X_B\wedge Y_B)$. Same for X–Z and Y–Z.
+- **At most one color per node:** $\neg(X_R\wedge X_G)\wedge\neg(X_R\wedge X_B)\wedge\neg(X_G\wedge X_B)$, and so on. This is the one people forget.
+
+Finally, add "X is red" and prove "Y is not red". What exactly do you hand the SAT solver?
+
+### The code
+
+```python
+# Recitation 4, problem 5.2: 3-color a triangle X-Y-Z with propositional symbols.
+nodes, colors, edges = ['X', 'Y', 'Z'], ['R', 'G', 'B'], [('X', 'Y'), ('X', 'Z'), ('Y', 'Z')]
+at_least_one = And(*(Or(*(n + c for c in colors)) for n in nodes))
+differ = And(*(Not(And(a + c, b + c)) for a, b in edges for c in colors))
+at_most_one = And(*(Not(And(n + c1, n + c2)) for n in nodes
+                    for c1, c2 in itertools.combinations(colors, 2)))
+syms = symbols(at_least_one)
+print('symbols needed:', len(syms), '= nodes x colors =', len(nodes) * len(colors))
+loose = models_of(And(at_least_one, differ), syms)
+tight = models_of(And(at_least_one, differ, at_most_one), syms)
+print('triangle, without "at most one color":', len(loose), 'models')
+print('triangle, with it                   :', len(tight),
+      ' true symbols per model:', sorted({len(m) for m in tight}), ' e.g.', min(sorted(m) for m in tight))
+kb = And(at_least_one, differ, at_most_one)
+# Prove KB & XR |= ~YR: add XR (the new fact) and YR (the negated query), expect UNSAT.
+# Is "at most one color" really needed? Remove the Y-Z border and count again.
+open_map = And(at_least_one, *(Not(And(a + c, b + c)) for a, b in edges[:2] for c in colors))
+extra = [m for m in models_of(open_map, syms) if any(len([c for c in colors if n + c in m]) > 1 for n in nodes)]
+print('map without the Y-Z border: models giving some node 2+ colors:', len(extra), ' e.g.', min(sorted(m) for m in extra))
+print('DPLL on KB & XR & YR :', dpll_satisfiable(to_cnf(And(kb, 'XR', 'YR'))))
+print('KB & XR |= ~YR       :', tt_entails(And(kb, 'XR'), Not('YR')))
+```
+
+```text
+symbols needed: 9 = nodes x colors = 9
+triangle, without "at most one color": 6 models
+triangle, with it                   : 6  true symbols per model: [3]  e.g. ['XB', 'YG', 'ZR']
+map without the Y-Z border: models giving some node 2+ colors: 18  e.g. ['XB', 'XG', 'YR', 'ZR']
+DPLL on KB & XR & YR : None
+KB & XR |= ~YR       : True
+```
+
+### What just happened
+
+The KB uses 9 symbols, and with all three constraint families it has exactly 6 models, the $3! = 6$ ways to give a triangle three different colors. Every model has exactly **3** true symbols, one per node, and the true symbols *are* the coloring.
+
+Here's something the recitation's answer glosses over. It says the "at most one color" constraint is still missing after the first two families, which is right: nothing in those sentences *says* a node can't be both red and green. But look at the second line: for this particular triangle, dropping the constraint doesn't add a single model! If X were red *and* green, Y and Z would both have to be blue, and they're neighbors. The triangle is so tight that "at most one" happens to be entailed. Remove the Y–Z border and the loophole opens wide: 18 models now give some node two or more colors (like X blue-and-green). So the recitation's point stands in general: you must write the constraint down, because you can't count on the map to enforce it.
+
+For the last part: to prove $KB\wedge X_R\models\neg Y_R$, add the new fact $(X_R)$ and the **negated query**, $\neg\neg Y_R = (Y_R)$, and check that $KB\wedge X_R\wedge Y_R$ is unsatisfiable. DPLL returns None (UNSAT), so the proof goes through. The two clauses to add are $(X_R)$ and $(Y_R)$, not $(\neg Y_R)$: adding the query itself instead of its negation is the classic slip.
+
+<div class="algo" markdown="1">
+**Algorithm card — encoding a CSP in propositional logic**
+
+1. One symbol per (variable, value) pair: $n\cdot c$ symbols.
+2. At least one value: $\bigwedge_i \bigvee_c X_{i,c}$.
+3. At most one value: $\bigwedge_i\bigwedge_{c<c'} (\neg X_{i,c}\vee\neg X_{i,c'})$.
+4. Constraints, e.g. neighbors differ: $\bigwedge_{(i,j)\in E}\bigwedge_c(\neg X_{i,c}\vee\neg X_{j,c})$.
+5. To prove $KB\wedge\text{fact}\models q$: run SAT on $KB\wedge\text{fact}\wedge\neg q$; UNSAT means proved.
+
+A solution has exactly $n$ true symbols (one per variable).
+</div>
+
+<div class="trap" markdown="1">
+**Watch out (recitation traps)**
+
+- "$H\models S_1$ and $H\models S_2$" is $\neg\mathrm{SAT}(H\wedge\neg(S_1\wedge S_2))$. Satisfiability of $\neg H\vee(S_1\wedge S_2)$ is the wrong test (it asks for satisfiability, but you'd need validity).
+- Only rows where the premise is true can be counterexamples to entailment.
+- After CNF conversion, drop tautological clauses and subsumed (longer) clauses.
+- A pure-symbol assignment never creates a unit clause. A unit clause means: set its one remaining literal true, then keep going.
+- Map coloring: $n\cdot c$ symbols; "at least one" alone allows a node to have several colors; to prove $\neg Y_R$, add $Y_R$.
+</div>
+
 ## The whole chapter on one napkin
 
 - A **model** is a possible world. $M(\alpha)$ is the set of worlds where $\alpha$ is true. $\alpha\models\beta$ iff $M(\alpha)\subseteq M(\beta)$.
@@ -814,4 +1099,5 @@ Grounding over a finite domain: $\forall \to \bigwedge$, $\exists\to\bigvee$. A 
 - **WalkSAT** is fast at finding models but can never prove UNSAT.
 - **Forward chaining** is linear time and complete for Horn KBs.
 - **Planning as SAT**: copy fluents per time step, write successor-state axioms (frame problem), preconditions, action exclusion, init, goal; try $T=0,1,2,\ldots$
+- Encoding a problem: one symbol per (variable, value); at-least-one, at-most-one, and constraint clauses. To prove $q$, add $\neg q$ and look for UNSAT.
 - In FOL, $\forall$ pairs with ⇒ and $\exists$ pairs with ∧. Grounding costs $n^k$.

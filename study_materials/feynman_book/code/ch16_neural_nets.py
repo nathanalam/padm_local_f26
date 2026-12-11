@@ -195,3 +195,71 @@ regular_net, _ = train(lam=1e-2)
 print(f"{'lambda = 0 (overfit)':34s}   lambda = 0.01")
 for left, right in zip(region_rows(overfit_net), region_rows(regular_net)):
     print(f"{left}   {right}")
+
+
+# ---- block 10 ----
+X4 = np.array([[1, 0, 0], [0, 1, 0], [1, 1, 0], [0, 0, 0]], dtype=float)   # recitation table
+y4 = np.array([1, 1, 0, 0])
+for seed in (0, 1):
+    big = MLP([3, 10, 10, 10, 1], np.random.default_rng(seed))
+    n_params = sum(W.size for W in big.W) + sum(b.size for b in big.b)
+    for epoch in range(3000):
+        big.step(X4, y4, lr=0.1)
+    train_err = int(np.sum((big.forward(X4) > 0.5) != y4))
+    unseen = np.array([[1, 0, 1], [0, 1, 1], [1, 1, 1], [0.5, 0.5, 0]])
+    print(f"seed {seed}: {n_params} parameters, 4 training points, training errors = {train_err}, "
+          f"train loss = {big.loss(X4, y4):.4f}")
+    print(f"        P(y=1) on unseen inputs {unseen.tolist()}: {np.round(big.forward(unseen), 2)}")
+
+
+# ---- block 11 ----
+import math
+# Lecture 23's log-loss example: (true class, predicted P(positive))
+points = [(1, 0.1), (0, 0.0), (1, 0.8)]
+for base, log in [("10", math.log10), ("e ", math.log)]:
+    terms = [-log(p) if y == 1 else -log(1 - p) for y, p in points]
+    print(f"log base {base}: per-point losses {[round(t + 0.0, 3) for t in terms]}  total = {sum(terms):.3f}")
+
+
+# ---- block 12 ----
+class Var:
+    """A number that remembers how it was computed, so it can send gradients backward."""
+    def __init__(self, value, parents=()):
+        self.value, self.parents, self.grad = value, parents, 0.0   # parents: (Var, local derivative)
+
+    def __add__(self, other):
+        other = other if isinstance(other, Var) else Var(other)
+        return Var(self.value + other.value, [(self, 1.0), (other, 1.0)])
+    __radd__ = __add__
+
+    def __mul__(self, other):
+        other = other if isinstance(other, Var) else Var(other)
+        return Var(self.value * other.value, [(self, other.value), (other, self.value)])
+    __rmul__ = __mul__
+
+    def __pow__(self, n):
+        return Var(self.value ** n, [(self, n * self.value ** (n - 1))])
+
+    def backward(self):
+        """Reverse mode: visit nodes from the output back, pushing grad * local derivative to parents."""
+        order, seen = [], set()
+        def visit(v):
+            if id(v) not in seen:
+                seen.add(id(v))
+                for parent, _ in v.parents:
+                    visit(parent)
+                order.append(v)
+        visit(self)
+        self.grad = 1.0
+        for v in reversed(order):
+            for parent, local in v.parents:
+                parent.grad += v.grad * local
+
+w1, w2, w3 = Var(2.0), Var(3.0), Var(2.0)
+a = w1 ** 4
+b_ = a * w2
+c_ = 5 * w1
+g = b_ + c_                                  # g = w1^4 * w2 + 5 * w1 ; w3 is never used
+g.backward()
+print(f"forward : a = {a.value}, b = {b_.value}, c = {c_.value}, g = {g.value}")
+print(f"backward: dg/dw1 = {w1.grad}, dg/dw2 = {w2.grad}, dg/dw3 = {w3.grad}")

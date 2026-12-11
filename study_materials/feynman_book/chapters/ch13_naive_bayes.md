@@ -523,6 +523,127 @@ Part of the reason is the class-imbalance effect we saw with "zebra".
 - PS10's classifier sums $\log P(w\mid c)$ only over words *present* in the message. A full Bernoulli model would also multiply in $1 - P(w\mid c)$ for every vocabulary word that is absent. Know which one a question means.
 </div>
 
+## 13.7 Recitation workout: Bayes-ketball
+
+Exams do not hand you a spam corpus. They hand you a six-row table and ask you to do all of the above by
+hand. So let's do Recitation 11's version with the computer looking over our shoulder, using exact fractions
+so that the answers come out in the same form you would write on paper.
+
+A basketball player is deciding whether to take the last shot. He has six past shots, each described by three
+binary features, launch angle $X_1$, velocity $X_2$ and distance $X_3$ (each "+" or "−"), and an outcome
+$Y$. Four were successes and two were failures. Questions: what are the Naive Bayes tables, what is
+$P(Y=\text{success}\mid +,+,+)$, what goes wrong for the shot $(-,+,+)$, and how do we fix it?
+
+```python
+from fractions import Fraction as Fr
+
+# Recitation 11: (X1 angle, X2 velocity, X3 distance) -> outcome
+SHOTS = [(("+", "+", "+"), "success"), (("+", "+", "+"), "success"),
+         (("+", "-", "+"), "success"), (("+", "+", "-"), "success"),
+         (("+", "+", "+"), "fail"),    (("+", "-", "-"), "fail")]
+
+def nb_tables(data, k=0, values=("+", "-")):
+    """Exact (Fraction) Naive Bayes tables with Laplace-k smoothing on the features (prior unsmoothed)."""
+    labels = sorted({y for _, y in data})
+    prior = {y: Fr(sum(1 for _, t in data if t == y), len(data)) for y in labels}
+    cond = {}                                   # cond[y][i][v] = P(X_i = v | Y = y)
+    for y in labels:
+        rows = [x for x, t in data if t == y]
+        cond[y] = [{v: Fr(sum(1 for x in rows if x[i] == v) + k, len(rows) + k * len(values))
+                    for v in values} for i in range(len(rows[0]))]
+    return prior, cond
+
+def nb_posterior(prior, cond, x):
+    joint = {y: prior[y] * math.prod(cond[y][i][v] for i, v in enumerate(x)) for y in prior}
+    total = sum(joint.values())
+    return joint, ({y: joint[y] / total for y in joint} if total > 0 else None)
+
+prior, cond = nb_tables(SHOTS)
+print("(a) P(success) =", prior["success"], "  P(fail) =", prior["fail"],
+      "  P(X1=+|success) =", cond["success"][0]["+"], "  P(X1=+|fail) =", cond["fail"][0]["+"])
+for x in [("+", "+", "+"), ("-", "+", "+")]:
+    joint, post = nb_posterior(prior, cond, x)
+    print(f"x = {x}  joints: success {joint['success']}, fail {joint['fail']}  ->  posterior:",
+          {y: f"{p} = {float(p):.4f}" for y, p in post.items()} if post else "UNDEFINED (0/0)")
+
+prior1, cond1 = nb_tables(SHOTS, k=1)
+print("\n(d) k=1:  P(X1=-|success) =", cond1["success"][0]["-"], "  P(X1=-|fail) =", cond1["fail"][0]["-"])
+joint, post = nb_posterior(prior1, cond1, ("-", "+", "+"))
+print("    x = (-,+,+) joints:", {y: str(j) for y, j in joint.items()},
+      " P(success | x) =", post["success"], f"= {float(post['success']):.4f}")
+```
+
+```text
+(a) P(success) = 2/3   P(fail) = 1/3   P(X1=+|success) = 1   P(X1=+|fail) = 1
+x = ('+', '+', '+')  joints: success 3/8, fail 1/12  ->  posterior: {'fail': '2/11 = 0.1818', 'success': '9/11 = 0.8182'}
+x = ('-', '+', '+')  joints: success 0, fail 0  ->  posterior: UNDEFINED (0/0)
+
+(d) k=1:  P(X1=-|success) = 1/6   P(X1=-|fail) = 1/4
+    x = (-,+,+) joints: {'fail': '1/48', 'success': '4/81'}  P(success | x) = 64/91 = 0.7033
+```
+
+### What just happened
+
+**(a)** Counting. Four of six shots succeeded: $P(\text{success}) = 2/3$. Every single shot had angle "+",
+so $P(X_1=+\mid\text{success}) = P(X_1=+\mid\text{fail}) = 1$. (Notice that this feature is therefore
+useless: it multiplies both classes by the same 1.)
+
+**(b)** For the shot $(+,+,+)$ we also need $P(X_2=+\mid\text{success}) = 3/4$, $P(X_3=+\mid\text{success})
+= 3/4$, and $1/2$, $1/2$ for fail. Multiply: success gets $\frac23\cdot1\cdot\frac34\cdot\frac34 = \frac38$,
+fail gets $\frac13\cdot 1\cdot\frac12\cdot\frac12 = \frac1{12}$. Normalize: $P(\text{success}\mid x) =
+\frac{3/8}{3/8 + 1/12} = \frac{9}{11}\approx 0.82$. Take the shot.
+
+**(c)** For $(-,+,+)$, no training shot ever had angle "−", in *either* class. Both joints are exactly 0, and
+the posterior is $0/0$: there is nothing to normalize. This is the zero-probability veto of Section 13.4, but
+worse: it vetoes *every* class at once.
+
+**(d)** Laplace with $k=1$: each feature has $|X| = 2$ values, so
+$P(X_1 = -\mid\text{success}) = \frac{0 + 1}{4 + 2} = \frac16$ and $P(X_1=-\mid\text{fail}) = \frac{0+1}{2+2}
+= \frac14$. Now every factor is positive and the answer is a perfectly sensible $64/91 \approx 0.70$. (The
+official solution stops at the $1/6$; I smoothed *all* the feature tables, which is what "use Laplace
+smoothing" means, and left the prior alone since no class count is zero.)
+
+Three more short Naive Bayes questions from the same recitation, worth knowing cold:
+
+- *Which counts do you need for $P(\text{Ring}=1\mid\text{Spam})$ if you do not know the class totals?* The
+  MLE is $\frac{\#\text{spam with Ring}}{\#\text{spam}}$, so you need the number of spam emails **with** Ring
+  and the number of spam emails **without** it (their sum is the denominator). Ham counts are irrelevant.
+- *Which statement about Naive Bayes is false?* "Features are statistically dependent given the class." The
+  model assumes the opposite. True statements: features can be nominal or numeric, and features are not
+  "weighted" (there are no learned coefficients, only conditional probability tables).
+- *A formula question:* $P(Y=y) = 1/32$ for $y = 1,\dots,32$, $P(x_1 = 1\mid y) = y/46$,
+  $P(x_2 = 1\mid y) = y/62$. Which class wins for $x_1 = 1, x_2 = 0$? Do it by brute force:
+
+```python
+scores = {y: Fr(1, 32) * Fr(y, 46) * (1 - Fr(y, 62)) for y in range(1, 33)}   # P(y) P(x1=1|y) P(x2=0|y)
+best_y = max(scores, key=scores.get)
+print("argmax y =", best_y, "  score:", scores[best_y],
+      "  neighbours:", {y: str(scores[y]) for y in (30, 32)})
+print("the four options:", {y: f"{float(scores[y]):.5f}" for y in (16, 26, 31, 32)})
+```
+
+```text
+argmax y = 31   score: 31/2944   neighbours: {30: '15/1426', 32: '15/1426'}
+the four options: {16: '0.00806', 26: '0.01026', 31: '0.01053', 32: '0.01052'}
+```
+
+The constant $\frac{1}{32\cdot 46}$ does not depend on $y$, so the class maximizes $y(1 - y/62) = y -
+y^2/62$, a downward parabola with its peak at $y = 31$. The table confirms 31, and shows how close the race
+is: 30 and 32 tie just behind it, and option 32 loses to 31 only in the fifth decimal. Trust the algebra,
+or exact fractions, not a sloppy calculator.
+
+<div class="algo" markdown="1">
+**Algorithm card — Naive Bayes by hand (exam recipe)**
+
+1. Priors: $P(y) = \#y / N$.
+2. One table per feature per class: $P(X_i = v\mid y) = \frac{\#(X_i = v, y) + k}{\#y + k|X_i|}$ ($k=0$ is MLE).
+3. For the query $x$: joint$(y) = P(y)\prod_i P(X_i = x_i\mid y)$.
+4. Label = argmax of the joints; probability = joint$(y)/\sum_{y'}$joint$(y')$.
+5. If a value never appears with *any* class, all joints are 0 and the posterior is undefined: smooth.
+
+*A feature whose table is identical in every class* (like $X_1$ here, always "+") multiplies every joint by the same number: it cannot change the decision.
+</div>
+
 ## The whole chapter on one napkin
 
 - Supervised learning: labeled examples in, a predictor out. Classification = discrete labels, regression = real-valued.
@@ -533,3 +654,4 @@ Part of the reason is the class-imbalance effect we saw with "zebra".
 - Laplace smoothing: $(c + k)/(N + k|X|)$. $k$ is a hyperparameter; $k=0$ is MLE, $k\to\infty$ is uniform.
 - Train on training, tune on held-out, test once on test.
 - Always add log-probabilities instead of multiplying probabilities.
+- By hand (Bayes-ketball): count priors and per-class tables, multiply to joints, normalize. A value never seen in any class makes every joint 0 (posterior 0/0); Laplace fixes it.

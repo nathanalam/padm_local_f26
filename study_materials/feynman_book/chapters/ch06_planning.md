@@ -543,6 +543,219 @@ Finally, real robots don't live in a world of pure symbols. "Move the cup to the
 - **The planning competitions** — the International Planning Competition has driven PDDL since 1998; FF (Hoffmann's planner, the source of $h_{\text{FF}}$) and Fast Downward are classic entrants whose heuristics you've just implemented in miniature.
 </div>
 
+## 6.6 Recitation workout: writing PDDL and drawing relaxed graphs by hand
+
+### The puzzle
+
+Recitation 5 asks four kinds of planning questions. Write a domain and a problem file. Draw a relaxed planning graph and read off $h_{\text{FF}}$. Explain why a relaxed plan can be wildly shorter than the real one. And patch a domain when the story changes ("now the robot has only one hand", "now there are two robots"). Each one is a few lines on top of the machinery we already built. Let's do them in order.
+
+First, the Hanoi *problem file* for 3 pegs and 2 discs. The domain is the `move` action from Section 6.1, with predicates `(clear ?x)`, `(on ?x ?y)`, `(smaller ?x ?y)`. The problem file lists the objects, the initial state and the goal:
+
+```text
+(define (problem hanoi3p2d) (:domain hanoi)
+  (:objects peg1 peg2 peg3 d1 d2)
+  (:init (smaller d1 peg1) (smaller d2 peg1) (smaller d1 peg2) (smaller d2 peg2)
+         (smaller d1 peg3) (smaller d2 peg3) (smaller d1 d2)
+         (clear peg2) (clear peg3) (clear d1) (on d2 peg1) (on d1 d2))
+  (:goal (and (on d2 peg3) (on d1 d2))))
+```
+
+Two things to notice. The `smaller` facts must be written out in `:init`, every one of them, because of the closed-world assumption: if `(smaller d1 peg3)` isn't listed, it's false, and d1 can never go onto peg3. And pegs are "smaller-than" targets for every disc, which is the trick that lets one `move` action handle both "disc onto disc" and "disc onto empty peg". Our `hanoi(n)` grounder builds exactly these facts.
+
+Second, a two-block world from the recitation. The arm can `pickup(?x)` (needs `clear ?x`, `ontable ?x`, `handempty`; gives `holding ?x`; deletes the other three) and `stack(?x ?y)` (needs `holding ?x`, `clear ?y`; gives `on ?x ?y`, `clear ?x`, `handempty`; deletes `holding ?x`, `clear ?y`). Both blocks start on the table, clear, hand empty. Goal: `(on a b)` and `(ontable b)`.
+
+### The code
+
+```python
+init2, goal2, actions2, _ = hanoi(2)
+plan2, _ = bfs_plan(init2, goal2, actions2)
+print('hanoi3p2d plan:', plan2)
+
+def blocks_world(blocks):
+    acts = []
+    for x in blocks:
+        acts.append(Action(f'pickup({x})',
+                           pre=frozenset({('clear', x), ('ontable', x), ('handempty',)}),
+                           add=frozenset({('holding', x)}),
+                           dele=frozenset({('clear', x), ('ontable', x), ('handempty',)})))
+        for y in blocks:
+            if y != x:
+                acts.append(Action(f'stack({x},{y})',
+                                   pre=frozenset({('holding', x), ('clear', y)}),
+                                   add=frozenset({('on', x, y), ('clear', x), ('handempty',)}),
+                                   dele=frozenset({('holding', x), ('clear', y)})))
+    start = frozenset({('ontable', b) for b in blocks} | {('clear', b) for b in blocks} | {('handempty',)})
+    return start, acts
+
+b_init, b_actions = blocks_world(['a', 'b'])
+b_goal = frozenset({('on', 'a', 'b'), ('ontable', 'b')})
+b_level, b_F, b_A = rpg(b_init, b_goal, b_actions)
+print('F0:', fmt(b_F[0]))
+for i in range(1, len(b_F)):
+    print(f'A{i - 1}:', [a.name for a in b_A[i - 1]])
+    print(f'F{i}: (new)', fmt(b_F[i] - b_F[i - 1]))
+print('h_FF =', h_ff(b_init, b_goal, b_actions, show_plan=True),
+      ' h_max =', h_max(b_init, b_goal, b_actions), ' h_add =', h_add(b_init, b_goal, b_actions),
+      ' true plan:', bfs_plan(b_init, b_goal, b_actions)[0])
+```
+
+```text
+hanoi3p2d plan: ['move(d1,d2,peg2)', 'move(d2,peg1,peg3)', 'move(d1,peg2,d2)']
+F0: (clear a) (clear b) (handempty) (ontable a) (ontable b)
+A0: ['pickup(a)', 'pickup(b)']
+F1: (new) (holding a) (holding b)
+A1: ['pickup(a)', 'stack(a,b)', 'pickup(b)', 'stack(b,a)']
+F2: (new) (on a b) (on b a)
+relaxed plan: ['pickup(a)', 'stack(a,b)']
+h_FF = 2  h_max = 2  h_add = 2  true plan: ['pickup(a)', 'stack(a,b)']
+```
+
+### What just happened
+
+The Hanoi problem file solves in three moves, the expected $2^2-1$.
+
+The blocks RPG is the picture the recitation draws. Layer $F_0$ is the initial state. $A_0$ holds both pickups, which are applicable because both blocks are clear and on the table and the hand is empty. $F_1$ adds `holding a` *and* `holding b`, which is physically impossible with one hand, but the relaxed world never deletes `handempty`, so both pickups fit in one layer. $A_1$ adds the two stacks (and repeats the pickups; in the hand-drawn version these repeats are the "no-op" lines that carry facts forward). $F_2$ contains `(on a b)`, and `(ontable b)` has been there since $F_0$. So the goal first appears at level 2.
+
+To get $h_{\text{FF}}$, walk backward exactly like the recitation's table. At $F_2$ we need `(on a b)` (achieved by `stack(a,b)`, +1) and `(ontable b)` (a no-op from below, free). `stack(a,b)` needs `holding a` and `clear b` at $F_1$: `holding a` comes from `pickup(a)` (+1), `clear b` is a no-op. Everything left is in $F_0$. Two actions, so $h_{\text{FF}} = 2$, which here equals the true plan length.
+
+### The puzzle, part two: when the relaxation lies
+
+Now a problem built to fool the relaxation. Four facts, four actions, start from nothing, and the goal is all four facts:
+
+| Action | Pre | Add | Delete |
+|---|---|---|---|
+| $a_1$ | — | $f_1$ | — |
+| $a_2$ | $f_1$ | $f_2$ | $f_1$ |
+| $a_3$ | $f_1,f_2$ | $f_3$ | $f_1,f_2$ |
+| $a_4$ | $f_1,f_2,f_3$ | $f_4$ | $f_1,f_2,f_3$ |
+
+Each new fact *eats* all the ones below it. Before you run it, guess the relaxed plan length and the real one.
+
+```python
+f = {k: (f'f{k}',) for k in range(1, 5)}                 # atoms ('f1',), ..., ('f4',)
+counter = [Action('a1', frozenset(), frozenset({f[1]}), frozenset()),
+           Action('a2', frozenset({f[1]}), frozenset({f[2]}), frozenset({f[1]})),
+           Action('a3', frozenset({f[1], f[2]}), frozenset({f[3]}), frozenset({f[1], f[2]})),
+           Action('a4', frozenset({f[1], f[2], f[3]}), frozenset({f[4]}), frozenset({f[1], f[2], f[3]}))]
+c_init, c_goal = frozenset(), frozenset(f.values())
+c_level, c_F, c_A = rpg(c_init, c_goal, counter)
+for i in range(1, len(c_F)):
+    print(f'A{i}: {[a.name for a in c_A[i - 1]]}  ->  F{i}: {fmt(c_F[i])}')
+print('h_FF =', h_ff(c_init, c_goal, counter, show_plan=True), ' h_max =', h_max(c_init, c_goal, counter),
+      ' h_add =', h_add(c_init, c_goal, counter))
+c_plan, _ = bfs_plan(c_init, c_goal, counter)
+print(f'optimal real plan ({len(c_plan)} steps):', ' '.join(c_plan))
+```
+
+```text
+A1: ['a1']  ->  F1: (f1)
+A2: ['a1', 'a2']  ->  F2: (f1) (f2)
+A3: ['a1', 'a2', 'a3']  ->  F3: (f1) (f2) (f3)
+A4: ['a1', 'a2', 'a3', 'a4']  ->  F4: (f1) (f2) (f3) (f4)
+relaxed plan: ['a1', 'a2', 'a3', 'a4']
+h_FF = 4  h_max = 4  h_add = 15
+optimal real plan (15 steps): a1 a2 a1 a3 a1 a2 a1 a4 a1 a2 a1 a3 a1 a2 a1
+```
+
+### What just happened
+
+(I've labeled the layers $A_1,F_1,\ldots$ the way the recitation does, starting the count at 1.) The relaxed graph climbs one fact per layer, and the relaxed plan is just $a_1a_2a_3a_4$: length 4. The real optimal plan is 15. Why such a gap? In the real world $a_2$ *deletes* $f_1$, so after making $f_2$ you have to run $a_1$ again to get $f_1$ back; $a_3$ wipes out $f_1$ and $f_2$, so you rebuild both; and so on. Look at the plan: it's a binary counter! $f_1$ is the ones bit, $f_2$ the twos bit, and so on, and counting from 0000 to 1111 takes $2^4-1 = 15$ steps, with $a_1$ (flip the lowest bit) appearing 8 times. The relaxed graph can't see any of this, because in it $f_1$ and $f_2$ happily coexist in $F_2$. In GraphPlan terms, $f_1$ and $f_2$ should be **mutex** at that level, since the only way to make $f_2$ destroys $f_1$.
+
+A pretty coincidence: $h_{\text{add}}$ comes out to exactly 15. The fact costs are $c(f_1)=1$, $c(f_2)=1+1=2$, $c(f_3)=1+(1+2)=4$, $c(f_4)=1+(1+2+4)=8$, and $1+2+4+8=15$. Summing costs "rebuilds" each precondition separately, which happens to be exactly what the real world forces you to do here. Don't read too much into it: $h_{\text{add}}$ is still inadmissible in general (remember the two lamps).
+
+### The puzzle, part three: changing the story
+
+The recitation's last planning problem: a robot with `Go(?x ?y)`, `Pick(?o ?x)`, `Drop(?o ?x)`. As written, `Pick` only needs the robot and the object to be in the same place, so the robot can pick up as many objects as it likes. How do you limit it to one object? Add a fact `(EmptyHand)`: require it in `Pick`, delete it in `Pick`, add it back in `Drop`. How about several robots, each with one hand? Give every robot-related predicate a robot argument: `(At ?r ?x)`, `(Holding ?r ?o)`, `(EmptyHand ?r)`, and add `?r` to every action's parameters. Let's check that the patches do what we claim, by planning for two objects that must go from L1 to L2.
+
+```python
+def robot_world(robots, objects, one_hand):
+    """Ground Go/Pick/Drop. With one_hand, Pick needs (EmptyHand r), Drop gives it back."""
+    locs, acts = ['L1', 'L2'], []
+    for r in robots:
+        hand = frozenset({('EmptyHand', r)}) if one_hand else frozenset()
+        for x in locs:
+            for y in locs:
+                if x != y:
+                    acts.append(Action(f'Go({r},{x},{y})', frozenset({('At', r, x)}),
+                                       frozenset({('At', r, y)}), frozenset({('At', r, x)})))
+            for o in objects:
+                acts.append(Action(f'Pick({r},{o},{x})', frozenset({('At', r, x), ('At', o, x)}) | hand,
+                                   frozenset({('Holding', r, o)}), frozenset({('At', o, x)}) | hand))
+                acts.append(Action(f'Drop({r},{o},{x})', frozenset({('At', r, x), ('Holding', r, o)}),
+                                   frozenset({('At', o, x)}) | hand, frozenset({('Holding', r, o)})))
+    start = {('At', r, 'L1') for r in robots} | {('At', o, 'L1') for o in objects}
+    if one_hand:
+        start |= {('EmptyHand', r) for r in robots}
+    return frozenset(start), frozenset({('At', o, 'L2') for o in objects}), acts
+
+for label, robots, one_hand in [('1 robot, original operators ', ['R1'], False),
+                                ('1 robot, with (EmptyHand)   ', ['R1'], True),
+                                ('2 robots, (EmptyHand ?r)    ', ['R1', 'R2'], True)]:
+    s0, g, acts = robot_world(robots, ['o1', 'o2'], one_hand)
+    p, _ = bfs_plan(s0, g, acts)
+    print(f'{label} {len(p)} steps:', ' '.join(p))
+```
+
+```text
+1 robot, original operators  5 steps: Pick(R1,o1,L1) Pick(R1,o2,L1) Go(R1,L1,L2) Drop(R1,o1,L2) Drop(R1,o2,L2)
+1 robot, with (EmptyHand)    7 steps: Pick(R1,o1,L1) Go(R1,L1,L2) Drop(R1,o1,L2) Go(R1,L2,L1) Pick(R1,o2,L1) Go(R1,L1,L2) Drop(R1,o2,L2)
+2 robots, (EmptyHand ?r)     6 steps: Pick(R1,o1,L1) Go(R1,L1,L2) Drop(R1,o1,L2) Pick(R2,o2,L1) Go(R2,L1,L2) Drop(R2,o2,L2)
+```
+
+### What just happened
+
+With the original operators the planner exploits the loophole immediately: pick both, walk once, drop both. Five steps. With `EmptyHand`, the second `Pick` is blocked until a `Drop` gives the hand back, so the robot makes two trips: seven steps. With two one-handed robots, each carries one object: six actions. (A classical plan is a *sequence*, so the two robots' actions are listed one after the other even though in reality they could run in parallel.)
+
+The pattern to remember: **a resource that can be used up becomes a fact**. You require it in the precondition, delete it when you use it, and add it back when you release it. And to go from "one robot" to "many robots", turn the constant `Robot` into a parameter `?r` everywhere it appears, in predicates and actions alike. If you forget it in one place, say `(EmptyHand)` without `?r`, then all the robots share one hand.
+
+### A side trip: first-order logic, for the curious
+
+The recitation ends with optional first-order logic practice. We don't use quantifiers in this course (PDDL's `?x` parameters are as far as we go), but they are easy to understand in code: over a finite world, $\forall$ is Python's `all`, $\exists$ is `any`, and $P\rightarrow Q$ is `not P or Q`. Here are the recitation's sentences, checked in a little made-up world.
+
+```python
+people = ['Emily', 'Joe', 'Ann', 'Bob']
+job = {('Emily', 'lawyer'), ('Joe', 'actor'), ('Joe', 'doctor'), ('Ann', 'surgeon'),
+       ('Ann', 'doctor'), ('Bob', 'lawyer')}
+customer = {('Ann', 'Bob'), ('Joe', 'Ann')}           # (x, y): x is a customer of y
+boss = {('Bob', 'Emily')}                             # (x, y): x is the boss of y
+jobs = {j for _, j in job}
+w = lambda u, j: (u, j) in job
+sentences = {
+    '1 Emily is a surgeon or a lawyer':       w('Emily', 'surgeon') or w('Emily', 'lawyer'),
+    '2 Joe is an actor with another job':     w('Joe', 'actor') and any(j != 'actor' and w('Joe', j) for j in jobs),
+    '3 all surgeons are doctors':             all(not w(u, 'surgeon') or w(u, 'doctor') for u in people),
+    '4 Joe has no lawyer':                    not any(('Joe', u) in customer and w(u, 'lawyer') for u in people),
+    '5 Emily has a boss who is a lawyer':     any((u, 'Emily') in boss and w(u, 'lawyer') for u in people),
+    '6 a lawyer whose customers are doctors': any(w(u, 'lawyer') and all(not (x, u) in customer or w(x, 'doctor')
+                                                                        for x in people) for u in people),
+    '7 every surgeon has a lawyer':           all(not w(u, 'surgeon') or any(w(x, 'lawyer') and (u, x) in customer
+                                                                            for x in people) for u in people)}
+for text, truth in sentences.items():
+    print(f'{text:40s} {truth}')
+```
+
+```text
+1 Emily is a surgeon or a lawyer         True
+2 Joe is an actor with another job       True
+3 all surgeons are doctors               True
+4 Joe has no lawyer                      True
+5 Emily has a boss who is a lawyer       True
+6 a lawyer whose customers are doctors   True
+7 every surgeon has a lawyer             True
+```
+
+Each line is the recitation's formula transcribed literally. For example, sentence 7, $\forall v\,(\omega(v,s)\rightarrow\exists x\,(\omega(x,l)\wedge\delta(v,x)))$, is `all(not surgeon(v) or any(lawyer(x) and customer(v, x)))`. Two habits worth stealing: "all A are B" is $\forall v\,(A\rightarrow B)$, never $\forall v\,(A\wedge B)$ (that would say everyone is both); and "some A is B" is $\exists v\,(A\wedge B)$, never $\exists v\,(A\rightarrow B)$ (that is true as soon as anyone isn't an A). In this world Joe is a customer of Ann, a surgeon, not a lawyer, so sentence 4 holds; change Ann's job to lawyer and it flips.
+
+<div class="algo" markdown="1">
+**Algorithm card — Planning recitation checklist**
+
+- *Problem file:* list every object; list every true fact in `:init`, including static ones like `smaller` (closed world); the goal is a conjunction.
+- *Relaxed planning graph by hand:* $F_0$ = init; $A_i$ = every action whose preconditions are in $F_i$; $F_{i+1}=F_i\cup\mathrm{Add}(A_i)$; carry facts forward with no-ops; stop when the goal appears.
+- *$h_{\text{FF}}$ by hand:* put each goal at its first level; from the top level down, pick one achiever per needed fact (a no-op if the fact was already there below), +1 per real action, and push its preconditions down as new needs. $h_{\text{FF}}$ = number of real actions.
+- *Relaxed vs real:* the gap comes from deletes that force you to rebuild facts (the binary counter: relaxed 4, real $2^4-1=15$).
+- *Patching a domain:* a consumable resource is a fact you require, delete on use, add on release; many agents = add a `?r` parameter to every predicate and action that mentions the agent.
+</div>
+
 ## The whole chapter on one napkin
 
 - A state is a set of true ground atoms (closed world). A goal is a set of atoms; any state containing it is a goal state.
@@ -554,3 +767,5 @@ Finally, real robots don't live in a world of pure symbols. "Move the cup to the
 - Dropping any precondition gives an admissible heuristic; more relaxation means smaller $h$.
 - F24 Hanoi RPG depth is 3 (true plan length 7).
 - GraphPlan adds mutexes; TAMP couples a task planner with a motion planner.
+- Relaxed plans can be far too short when deletes force rebuilding: the 4-fact "binary counter" has $h_{\text{FF}}=4$ but $h^*=15$.
+- Patching PDDL: a consumable resource (one hand) is a fact you require, delete, and give back; many robots means a `?r` argument everywhere.

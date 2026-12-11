@@ -547,6 +547,7 @@ wall). And with no noise the shortcut past the pit is perfectly safe, so the rob
 - Small $\gamma$ ⇒ short horizon; a negative living reward ⇒ the agent hurries (and may prefer a bad exit to living).
 - For $\gamma<1$ the Bellman update is a $\gamma$-contraction: VI converges to the *unique* $V^*$ from any start.
 - The greedy policy usually converges before the values do.
+- Value iteration and policy iteration are *planning*: they need $T$ and $R$. Handed only samples $(s,a,s',r)$ and no model, you cannot run them "exactly" (Recitation 8 asks this); you need the RL methods of Chapter 9.
 - If a commanded action is executed stochastically ("rebel drone"), $V^\pi(s)=\sum_a P(a\mid s,\pi(s))\sum_{s'}T(s,a,s')[R+\gamma V^\pi(s')]$. The effect is not guaranteed either way: noise can help a bad policy and hurt an optimal one.
 </div>
 

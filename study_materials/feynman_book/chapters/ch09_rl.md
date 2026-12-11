@@ -755,6 +755,383 @@ a human about every output, you learn a **reward model** $\hat R$ from those rat
 - **Instruction-following language models (Ouyang et al., 2022)** — RL from human feedback with a learned reward model turned a text predictor into a helpful assistant; the same recipe underlies today's chat assistants.
 </div>
 
+## 9.8 Recitation workout: RL by hand (Recitations 7 and 8)
+
+On the exam nobody hands you a simulator. They hand you a short list of $(s,a,s',r)$ tuples and ask you to
+push numbers through the updates by hand. That's a different skill from understanding the algorithms, and
+it's where people lose points: a wrong $\max$, a forgotten $(1-\alpha)$, first-visit where they wanted
+every-visit. So let's do every RL problem from Recitations 7 and 8 the way I'd want you to do them: let the
+computer do the arithmetic, then check that you could have done it on paper.
+
+### One stream of experience, three learners
+
+Recitation 7 has a little plus-shaped gridworld: C in the middle, A above it, E below, B to the left, D to
+the right. The agent wanders around and we record one long stream of nine transitions. Three questions:
+what model would you estimate, what does direct evaluation say, and, on a second short stream, what does
+TD say? Everything we need was already written in 9.1 to 9.3, with one exception: the recitation wants
+**every-visit** Monte Carlo, so every time a state shows up, its return-to-the-end counts.
+
+```python
+# Recitation 7, Problem 3. A plus-shaped grid: A above C, E below, B left, D right.
+STREAM = [("B", "East", "C", 2), ("C", "East", "A", 1), ("A", "South", "C", 2), ("C", "East", "D", 4),
+          ("D", "West", "C", 2), ("C", "East", "D", 4), ("D", "West", "C", 2), ("C", "East", "E", 1),
+          ("E", "East", "C", 1)]
+
+T_r7, R_r7 = learn_model([STREAM])           # the counting code from 9.1, unchanged
+for key in sorted(T_r7):
+    print(f"T{key} = {T_r7[key]:.2f}   R = {R_r7[key]:g}")
+
+def every_visit_mc(episodes, gamma):
+    """Every visit to s contributes its return-to-the-end. Walk backwards: G_t = r_t + gamma*G_{t+1}."""
+    returns = defaultdict(list)
+    for ep in episodes:
+        G = 0.0
+        for s, a, s2, r in reversed(ep):
+            G = r + gamma * G
+            returns[s].append(G)
+    return {s: sum(g) / len(g) for s, g in returns.items()}
+
+print("every-visit MC:", {s: round(v, 2) for s, v in sorted(every_visit_mc([STREAM], 1.0).items())})
+print("first-visit MC:", {s: round(v, 2) for s, v in sorted(direct_evaluation([STREAM], 1.0).items())})
+
+# Part (c): TD on a second, shorter stream, gamma = 1, alpha = 0.5, printing V after every step.
+V_r7 = defaultdict(float)
+for step in [("B", "East", "C", 2), ("C", "South", "E", 4), ("C", "East", "A", 6), ("B", "East", "C", 2)]:
+    td_learning([[step]], 1.0, 0.5, V_r7)     # one transition = one update
+    print(f"after {step}:", {s: V_r7[s] for s in "ABCDE"})
+```
+
+```text
+T('A', 'South', 'C') = 1.00   R = 2
+T('B', 'East', 'C') = 1.00   R = 2
+T('C', 'East', 'A') = 0.25   R = 1
+T('C', 'East', 'D') = 0.50   R = 4
+T('C', 'East', 'E') = 0.25   R = 1
+T('D', 'West', 'C') = 1.00   R = 2
+T('E', 'East', 'C') = 1.00   R = 1
+every-visit MC: {'A': 16.0, 'B': 19.0, 'C': 10.25, 'D': 7.0, 'E': 1.0}
+first-visit MC: {'A': 16.0, 'B': 19.0, 'C': 17.0, 'D': 10.0, 'E': 1.0}
+after ('B', 'East', 'C', 2): {'A': 0.0, 'B': 1.0, 'C': 0.0, 'D': 0.0, 'E': 0.0}
+after ('C', 'South', 'E', 4): {'A': 0.0, 'B': 1.0, 'C': 2.0, 'D': 0.0, 'E': 0.0}
+after ('C', 'East', 'A', 6): {'A': 0.0, 'B': 1.0, 'C': 4.0, 'D': 0.0, 'E': 0.0}
+after ('B', 'East', 'C', 2): {'A': 0.0, 'B': 3.5, 'C': 4.0, 'D': 0.0, 'E': 0.0}
+```
+
+### What just happened
+
+The counting is what you'd expect: from C going East we landed in A once, D twice and E once, so the
+estimates are $1/4$, $2/4$, $1/4$. (The official solution writes these as $T(B,\text{East},\cdot)$; that's a
+typo, the state is C.) Every other $(s,a)$ was tried once or always went the same way, so its estimate is 1.
+Notice what counting cannot tell you: anything about actions nobody tried.
+
+For every-visit Monte Carlo, the clean trick is to walk the stream *backwards*, keeping a running return
+$G\leftarrow r+\gamma G$. The last step gives E a return of 1; the step before gives C a return of 2; and
+so on up to B, whose return is the whole sum, 19. C shows up four times with returns 17, 14, 8 and 2, so
+$V(C)=41/4=10.25$, the recitation's answer. Now look at the line below it. First-visit Monte Carlo (the rule
+Problem Set 7 uses) counts only C's first visit, so $V(C)=17$ and $V(D)=10$ instead of 10.25 and 7. Same
+data, different answers. Read the question to see which rule it wants.
+
+TD is the four-line table in the recitation. The thing to watch is the last line: the second time we see
+$(B,\text{East},C,2)$, $V(C)$ is no longer 0 but 4, so the sample is $2+4=6$ and B moves from 1 halfway to
+6, landing at 3.5. TD propagated what it learned about C back to B. Direct evaluation never does that.
+
+### Batching TD updates
+
+Recitation 7 also asks a cute question. Instead of one TD update per sample, wait until you have $k$
+samples for state $s$ and do one update with all of them. Which formula is right? You want to keep the
+$(1-\alpha)V^\pi(s)$ part as it was and replace the single sample by the *average* of the $k$ samples:
+
+$$V^\pi(s)\leftarrow(1-\alpha)V^\pi(s)+\alpha\,\frac1k\sum_{i=1}^k\big[r_i+\gamma V^\pi(s_i')\big].$$
+
+But is it the same algorithm? The cleanest way to see is to ask how much each sample ends up counting in
+the final estimate. Because the update is linear, we can track that directly: let "sample $i$" be the
+unit vector $e_i$, run the updates on vectors, and read off the weights.
+
+```python
+def sample_weights(n_samples, k, alpha):
+    """How much each sample counts in V(s) at the end (starting from V = 0).
+    Sequential TD updates once per sample; batched TD updates once per k samples with their mean."""
+    eye = np.eye(n_samples)
+    seq = np.zeros(n_samples)
+    for i in range(n_samples):
+        seq = (1 - alpha) * seq + alpha * eye[i]
+    bat = np.zeros(n_samples)
+    for start in range(0, n_samples, k):
+        bat = (1 - alpha) * bat + alpha * eye[start:start + k].mean(axis=0)
+    return seq, bat
+
+seq_w, bat_w = sample_weights(n_samples=4, k=2, alpha=0.5)
+print("weight of samples 1..4, sequential TD:", seq_w)
+print("weight of samples 1..4, batched (k=2):", bat_w)
+```
+
+```text
+weight of samples 1..4, sequential TD: [0.0625 0.125  0.25   0.5   ]
+weight of samples 1..4, batched (k=2): [0.125 0.125 0.25  0.25 ]
+```
+
+### What just happened
+
+Sequential TD is an exponential moving average: the newest sample gets $\alpha=0.5$, the one before it
+$0.25$, and so on, each older sample discounted by another factor of $(1-\alpha)$. Batched TD treats each
+batch as *one* sample: inside a batch everyone is equal (0.125 and 0.125, then 0.25 and 0.25), but the newer
+batch still outweighs the older one. That settles the recitation's "select all": the two versions do
+*not* give identical values on the same data; newer batches do matter more than older batches; within a
+batch, newer samples do *not* matter more; and no matter how you batch, storing only $V^\pi$ never lets you
+extract an optimal policy, because extraction needs $T$ and $R$.
+
+### Q-learning by hand
+
+Now the control problems. Recitation 7, Problem 4: four states, two actions (Move, Stay) whose meaning we
+don't know, $\gamma=0.9$, and a learning rate of $\alpha=1$. Then Problem 6(a): states A, B, C, actions
+Stop and Go, $\gamma=1$, $\alpha=0.5$. The only care needed in code (and on paper) is the $\max_{a'}$: it
+runs over *all* actions at $s'$, including ones never tried, whose Q-value is still 0.
+
+```python
+def q_replay(transitions, actions, gamma, alpha, Q=None, show=True):
+    """Tabular Q-learning on a fixed list of (s, a, s', r). Prints each update if show=True."""
+    Q = defaultdict(float) if Q is None else Q
+    for s, a, s2, r in transitions:
+        sample = r + gamma * max(Q[(s2, b)] for b in actions)     # max over ALL actions at s'
+        Q[(s, a)] = (1 - alpha) * Q[(s, a)] + alpha * sample
+        if show:
+            print(f"  ({s}, {a}, {s2}, {r:+g}):  Q({s},{a}) = {Q[(s, a)]:g}")
+    return Q
+
+print("Recitation 7, Problem 4 (alpha = 1, gamma = 0.9):")
+Q4 = q_replay([("A", "Move", "B", 0), ("B", "Move", "C", 0), ("C", "Move", "A", 1),
+               ("A", "Move", "B", 0), ("B", "Move", "C", 0)], ["Move", "Stay"], 0.9, 1.0)
+print(" continue with two more samples:")
+q_replay([("A", "Move", "B", 0), ("B", "Move", "D", 0)], ["Move", "Stay"], 0.9, 1.0, Q4)
+
+Q6 = q_replay([("A", "Go", "B", 2), ("C", "Stop", "A", 0), ("B", "Stop", "A", -2),
+               ("B", "Go", "C", -6), ("C", "Go", "A", 2), ("A", "Go", "A", -2)],
+              ["Stop", "Go"], 1.0, 0.5, show=False)
+print("Recitation 7, Problem 6(a):", f"Q(C,Stop) = {Q6[('C', 'Stop')]:g}, Q(C,Go) = {Q6[('C', 'Go')]:g}")
+```
+
+```text
+Recitation 7, Problem 4 (alpha = 1, gamma = 0.9):
+  (A, Move, B, +0):  Q(A,Move) = 0
+  (B, Move, C, +0):  Q(B,Move) = 0
+  (C, Move, A, +1):  Q(C,Move) = 1
+  (A, Move, B, +0):  Q(A,Move) = 0
+  (B, Move, C, +0):  Q(B,Move) = 0.9
+ continue with two more samples:
+  (A, Move, B, +0):  Q(A,Move) = 0.81
+  (B, Move, D, +0):  Q(B,Move) = 0
+Recitation 7, Problem 6(a): Q(C,Stop) = 0.5, Q(C,Go) = 1.5
+```
+
+### What just happened
+
+In Problem 4 the reward of 1 sits on the C to A transition. On the first lap only $Q(C,\text{Move})$
+becomes nonzero. On the second lap $B$ sees it: $Q(B,\text{Move})=0+0.9\cdot1=0.9$, and on the third pass
+$A$ sees that, $0.9\cdot0.9=0.81$. Value trickles backward one step per visit, just like value iteration,
+but only along the path the agent actually walked.
+
+Then step 7 happens: from B, Move went to D this time, a state we know nothing about. With $\alpha=1$ the
+update is $Q\leftarrow\text{sample}$, so the 0.9 we'd learned is thrown away and replaced by 0. That's the
+point of the question. Move from B is evidently stochastic (sometimes C, sometimes D), and with $\alpha=1$
+the Q-value just copies the most recent outcome instead of averaging the outcomes. The fix is a learning
+rate $\alpha<1$ (ideally decaying), so each new sample only nudges the estimate. Recitation 8 asks the
+same thing as a yes/no question: does Q-learning with constant $\alpha=1$ converge to the optimal policy,
+even with infinite exploration? No, in general, for exactly this reason. (In a *deterministic* world
+there is nothing to average, and $\alpha=1$ is fine. The exam usually means the general case.)
+
+For Problem 6(a), only three of the six samples matter for state C. $Q(A,\text{Go})$ becomes
+$0.5\cdot(2+0)=1$; then from C both actions land in A, whose best Q-value is 1, so
+$Q(C,\text{Stop})=0.5(0+1)=0.5$ and $Q(C,\text{Go})=0.5(2+1)=1.5$. The last sample, $(A,\text{Go},A,-2)$,
+changes A after C's updates are done, so it can't affect them.
+
+### When does a Q-value first light up?
+
+Recitation 7's "additional practice" loops one nine-step episode forever and asks: on which iteration does
+each Q-value first become nonzero? Here's a way to think about it: zeros are contagious, and so is the one
+nonzero reward. A Q-value becomes nonzero the first time it's updated with an $s'$ that already has a
+nonzero Q-value somewhere. Let's simply run it.
+
+```python
+# Recitation 7, Problem 5: states A, B, C, X; actions -> and <-; one episode repeated forever.
+EPISODE_R7P5 = [("A", "->", "B", 0), ("B", "->", "C", 0), ("C", "<-", "B", 0), ("B", "<-", "A", 0),
+                ("A", "->", "B", 0), ("B", "->", "A", 0), ("A", "->", "B", 0), ("B", "->", "C", 0),
+                ("C", "->", "X", 1)]
+T_p5, R_p5 = learn_model([EPISODE_R7P5])
+print(f"T_hat(B,->,C) = {T_p5[('B', '->', 'C')]:.3f}   R_hat(C,->,X) = {R_p5[('C', '->', 'X')]:g}")
+
+Q_p5, first_nonzero = defaultdict(float), {}
+for it in range(1, 28):                                   # iteration numbers 1..27, as in the table
+    s, a, s2, r = EPISODE_R7P5[(it - 1) % 9]
+    q_replay([(s, a, s2, r)], ["->", "<-"], 0.9, 0.5, Q_p5, show=False)
+    if Q_p5[(s, a)] != 0 and (s, a) not in first_nonzero:
+        first_nonzero[(s, a)] = it
+print("first iteration each Q(s,a) is nonzero:", first_nonzero)
+```
+
+```text
+T_hat(B,->,C) = 0.667   R_hat(C,->,X) = 1
+first iteration each Q(s,a) is nonzero: {('C', '->'): 9, ('B', '->'): 11, ('C', '<-'): 12, ('A', '->'): 14, ('B', '<-'): 22}
+```
+
+### What just happened
+
+The model-based part is counting again: $(B,\rightarrow)$ was tried three times (rows 2, 6, 8) and went to
+C twice, so $\hat T(B,\rightarrow,C)=2/3$. For the Q-learning part, follow the "infection". Iteration 9
+is the only reward, so $Q(C,\rightarrow)$ lights up first. The next transition *into* C is iteration 11
+($B\rightarrow C$), so $Q(B,\rightarrow)$ lights up there. Now B is nonzero, so the next transitions into
+B light up: iteration 12 ($C\leftarrow$ to B) and iteration 14 ($A\rightarrow$ to B). Iteration 13
+($B\leftarrow$ to A) came one step too early; A was still all zeros. The next time $(B,\leftarrow)$ comes
+round is iteration 22, and by then A is lit. So the answers are 14 and 22, matching the recitation. Note
+the specific $\alpha$ and $\gamma$ don't matter here, as long as they're positive: we only ask *when* a
+number stops being zero.
+
+### Approximate Q-learning by hand
+
+Two problems, one update rule. Recitation 7, Problem 6(b) uses two features, $f_1(s,a)=1$ (a bias) and
+$f_2(s,a)=+1$ for Go, $-1$ for Stop. Recitation 8, Problem 3 is a Pacman snapshot: Pacman sits between two
+stationary ghosts (one directly left, one directly right) with a food pellet directly above him. Its two
+features count trouble and food,
+
+$$F_g(s,a)=A(s)+B(s,a)+C(s,a),\qquad F_p(s,a)=D(s)+2E(s,a),$$
+
+where $A(s)$ counts ghosts within one step of $s$, $B$ counts ghosts touched by the move, $C$ counts ghosts
+within one step of where you end up, $D(s)$ counts food within one step and $E$ counts food eaten. Reading
+the board: moving up eats the pellet and gets away from both ghosts, so $F_g=2+0+0=2$ and $F_p=1+2\cdot1=3$;
+moving left or right runs into a ghost, $F_g=2+1+1=4$, $F_p=1$; staying keeps both ghosts adjacent,
+$F_g=2+0+2=4$, $F_p=1$. After eating, in $s'$ the only actions are down (back between the ghosts:
+$F_g=2$, $F_p=0$) and stay ($F_g=0$, $F_p=0$).
+
+```python
+def linear_q(w, f):
+    return sum(w[k] * f[k] for k in f)
+
+def linear_q_update(w, f_sa, r, next_feature_list, gamma, alpha):
+    """One approximate Q-learning step. Returns (new weights, difference, sample)."""
+    future = max((linear_q(w, f) for f in next_feature_list), default=0.0)
+    sample = r + gamma * future
+    diff = sample - linear_q(w, f_sa)
+    return {k: w[k] + alpha * diff * f_sa.get(k, 0.0) for k in w}, diff, sample
+
+# Recitation 7, Problem 6(b): f1 = 1, f2 = +1 for Go, -1 for Stop. gamma = 1, alpha = 0.5.
+feat_gs = {"Go": {"f1": 1, "f2": 1}, "Stop": {"f1": 1, "f2": -1}}   # same features in every state
+w_r7 = {"f1": 0.0, "f2": 0.0}
+for s, a, s2, r in [("A", "Go", "B", 4), ("B", "Stop", "A", 0)]:
+    w_r7, diff, _ = linear_q_update(w_r7, feat_gs[a], r, feat_gs.values(), 1.0, 0.5)
+    print(f"R7 6(b) after ({s},{a},{s2},{r}): difference = {diff:g}, weights = {w_r7}")
+
+# Recitation 8, Problem 3: features read off the Pacman board.
+F_s = {"up": {"g": 2, "p": 3}, "left": {"g": 4, "p": 1}, "right": {"g": 4, "p": 1}, "stay": {"g": 4, "p": 1}}
+F_s2 = {"down": {"g": 2, "p": 0}, "stay": {"g": 0, "p": 0}}
+w_r8 = {"g": -10.0, "p": 100.0}
+print("R8 Q(s,.) before:", {a: linear_q(w_r8, f) for a, f in F_s.items()})
+w_new, diff, sample = linear_q_update(w_r8, F_s["up"], 250, F_s2.values(), gamma=0.5, alpha=0.5)
+print(f"R8 sample = {sample:g}, difference = {diff:g}, "
+      f"tabular-style Q(s,up) = {linear_q(w_r8, F_s['up']) + 0.5 * diff:g}")
+print("R8 new weights:", w_new)
+print("R8 Q(s,.) after: ", {a: linear_q(w_new, f) for a, f in F_s.items()})
+```
+
+```text
+R7 6(b) after (A,Go,B,4): difference = 4, weights = {'f1': 2.0, 'f2': 2.0}
+R7 6(b) after (B,Stop,A,0): difference = 4, weights = {'f1': 4.0, 'f2': 0.0}
+R8 Q(s,.) before: {'up': 280.0, 'left': 60.0, 'right': 60.0, 'stay': 60.0}
+R8 sample = 250, difference = -30, tabular-style Q(s,up) = 265
+R8 new weights: {'g': -40.0, 'p': 55.0}
+R8 Q(s,.) after:  {'up': 85.0, 'left': -105.0, 'right': -105.0, 'stay': -105.0}
+```
+
+### What just happened
+
+Recitation 7, 6(b) first. All weights start at 0, so every Q is 0 and the first difference is just the
+reward, 4. Both features were $+1$ for Go, so both weights move up by $0.5\cdot4\cdot1=2$. For the second
+sample, $Q(B,\text{Stop})=2-2=0$, while the best action at A is now Go with $Q=2+2=4$; the difference is
+$0+1\cdot4-0=4$ again. This time $f_2=-1$, so $w_2$ goes *down* by 2: $(w_1,w_2)=(4,0)$. One feature
+says "everything is better than we thought", the other says "Stop specifically is not as good as Go".
+
+Now Pacman. With $w_g=-10$ and $w_p=100$, up scores $-20+300=280$ and the other three $-40+100=60$, so the
+greedy agent goes up. It eats the pellet, gets $r=250$, and from $s'$ the best option is stay with $Q=0$
+(down would be $-20$). The sample is $250+0.5\cdot0=250$, and the difference is $250-280=-30$: going up was
+a little worse than predicted. If we had a table, we'd set $Q(s,\text{up})\leftarrow280+0.5\cdot(-30)=265$.
+(The official solution writes "$280-0.5(-30)=265$"; the sign is a typo, since $280-0.5(-30)$ would be 295,
+but the 265 is right.)
+
+But we don't have a table. We have two weights, and each moves by $\alpha\cdot\text{diff}\cdot f$:
+$w_g=-10+0.5(-30)(2)=-40$ and $w_p=100+0.5(-30)(3)=55$. Recompute with the new weights and $Q(s,\text{up})$
+is 85, not 265. And left, right and stay all dropped to $-105$, although we never tried them. That isn't a
+bug; it's the whole idea. One surprise nudged the *weights*, and since every Q-value is made of those
+weights, everything moved. The tabular 265 is "where I'd like $Q(s,\text{up})$ to go"; the weight update is
+"the best I can do toward that, given that all states share the same two knobs". With a big $\alpha$ and
+large feature values the step overshoots, which is exactly what happened here (280 dropped all the way to
+85, past the target of 250).
+
+### Exploration functions, tested
+
+Recitation 8 asks which exploration functions $f(u,n)$ "encourage taking actions that have not been taken
+often", where $u$ is the Q-value and $n$ the visit count. The test is simple: a less-visited action (small
+$n$) should look *better* than a well-visited one with the same $u$. So evaluate each candidate at $n=1$
+and $n=10$ for a positive and a negative $u$:
+
+```python
+candidates = {"exp(-n)*u": lambda u, n: np.exp(-n) * u, "1/n": lambda u, n: 1 / n,
+              "u*n": lambda u, n: u * n, "u+n": lambda u, n: u + n, "u+10/n": lambda u, n: u + 10 / n}
+print("f(u,n)       f(u,1) vs f(u,10), which looks better?")
+for name, f in candidates.items():
+    verdicts = []
+    for u in (5.0, -5.0):
+        rare, common = f(u, 1), f(u, 10)
+        verdicts.append(f"u={u:+g}: {rare:7.3f} vs {common:7.3f} -> {'rare' if rare > common else 'common'}")
+    print(f"{name:10s}  " + "  |  ".join(verdicts))
+```
+
+```text
+f(u,n)       f(u,1) vs f(u,10), which looks better?
+exp(-n)*u   u=+5:   1.839 vs   0.000 -> rare  |  u=-5:  -1.839 vs  -0.000 -> common
+1/n         u=+5:   1.000 vs   0.100 -> rare  |  u=-5:   1.000 vs   0.100 -> rare
+u*n         u=+5:   5.000 vs  50.000 -> common  |  u=-5:  -5.000 vs -50.000 -> rare
+u+n         u=+5:   6.000 vs  15.000 -> common  |  u=-5:  -4.000 vs   5.000 -> common
+u+10/n      u=+5:  15.000 vs   6.000 -> rare  |  u=-5:   5.000 vs  -4.000 -> rare
+```
+
+### What just happened
+
+$u+10/n$ is the textbook exploration function (our $u+k/n$ from 9.5): an optimism bonus that fades with
+visits, and it favours rarely-tried actions whatever $u$ is. $1/n$ also favours rare actions, but it has
+thrown away the utility entirely, so it's pure exploration: it would never exploit. $u+n$ rewards actions
+you've *already* taken a lot, the opposite of exploring, and so does $u\cdot n$ whenever $u>0$. The
+official answer also ticks $e^{-n}u$, and the printout shows the fine print: that is true only when $u>0$.
+For a negative Q-value, multiplying by $e^{-n}$ makes a rarely tried action look *worse* (closer to $u$)
+than a well-worn one (close to 0). It's the mirror image of $u\cdot n$, and the official answer quietly
+assumes positive utilities. If you see this on an exam, pick what the solution picks (1, 2 and 5), but now
+you know the assumption hiding in it.
+
+<div class="algo" markdown="1">
+**Algorithm card — hand-tracing RL updates**
+
+1. **Counting model:** $\hat T(s,a,s')=N(s,a,s')/N(s,a)$; $\hat R$ = observed reward. Unseen $(s,a)$: unknown.
+2. **Every-visit MC:** walk backwards, $G\leftarrow r+\gamma G$; average all $G$'s for each state. First-visit: only the first occurrence per episode.
+3. **TD:** $V(s)\leftarrow(1-\alpha)V(s)+\alpha[r+\gamma V(s')]$ using the *current* $V(s')$. Batched: replace the sample by $\tfrac1k\sum_i[r_i+\gamma V(s_i')]$.
+4. **Q-learning:** $Q(s,a)\leftarrow(1-\alpha)Q(s,a)+\alpha[r+\gamma\max_{a'}Q(s',a')]$; the max covers all actions at $s'$, untried ones count as 0.
+5. **Linear Q:** compute $Q(s,a)=w\cdot f(s,a)$, difference $=r+\gamma\max_{a'}Q(s',a')-Q(s,a)$, then $w_i\leftarrow w_i+\alpha\cdot\text{difference}\cdot f_i(s,a)$. Recompute $Q$ from the new $w$.
+
+"First nonzero" puzzles: a Q-value lights up the first time it is updated with a reward or with an $s'$ that already has a nonzero Q-value.
+</div>
+
+<div class="trap" markdown="1">
+**Watch out (exam traps, from Recitations 7 and 8)**
+
+- **Vocabulary.** Model-based = learn $\hat T,\hat R$ then solve; model-free = learn $V$ or $Q$ directly. Passive = evaluate given experience/policy; active = choose actions while learning. $\alpha$ = learning rate (how much new information overrides old), $\gamma$ = discount, $\epsilon$ = exploration rate.
+- "Q-learning does not learn the model": **true**, it is model-free.
+- "Direct evaluation recomputes values after each transition": **false**, it needs complete episodes (returns to the end).
+- "Q-learning needs samples from the optimal policy": **false**, it's off-policy.
+- "If I scale every reward in TD by a nonzero $p$, TD still finds the optimal policy": **false**, and not because of the scaling: TD only *evaluates* $\pi$; it never searches for a better policy.
+- TD updates $V^\pi(s)$ only from samples that *start* in $s$ and take $\pi(s)$ (they may land anywhere).
+- You have samples from a fixed $\pi$ and want $V^\pi$: use **direct evaluation or TD**. Not VI or PI (they need $T$), not Q-learning (it estimates $V^*$, not $V^\pi$).
+- You have samples from a random policy and want $V^*$: use **Q-learning** ($V^*(s)=\max_aQ^*(s,a)$). Direct evaluation and TD would give you the value of the *random* policy.
+- Which behaviour policy visits every $(s,a)$ infinitely often? Only one that gives **every action positive probability in every state** (e.g. uniform random, or ε-greedy with $\epsilon>0$). Always-greedy, always-Buy, and random-between-two-of-three-actions all fail.
+- Constant $\alpha=1$: the estimate is overwritten by the latest sample; in a stochastic world Q-learning does **not** converge.
+- Approximate Q-learning: after a weight update, $Q(s,a)$ recomputed from the weights generally differs from the "tabular" $Q+\alpha\cdot\text{diff}$, and Q-values of *other* actions and states change too.
+</div>
+
 ## The whole chapter on one napkin
 
 - RL = an MDP where you don't know $T$ or $R$; you learn from samples $(s,a,s',r)$.
@@ -765,3 +1142,4 @@ a human about every output, you learn a **reward model** $\hat R$ from those rat
 - **Exploration:** ε-greedy is simple but blind; exploration functions $f(u,n)=u+k/n$ explore what is still uncertain. Judge them by **regret**.
 - **Approximate Q-learning:** $Q=\sum_iw_if_i$, $w_i\leftarrow w_i+\alpha\cdot\text{difference}\cdot f_i$. Generalizes to unseen states; states with equal features look identical.
 - Real systems (Atari DQN, sim-to-real locomotion, RLHF with a learned reward model) are these same ideas plus neural networks.
+- **By hand:** every-visit vs first-visit MC give different answers; walk backwards with $G\leftarrow r+\gamma G$. In Q-learning the $\max_{a'}$ covers untried actions (0). Constant $\alpha=1$ just copies the last sample. Samples from $\pi$ give $V^\pi$ (DE, TD); samples from anything give $V^*$ only via Q-learning.

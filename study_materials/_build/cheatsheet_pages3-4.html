@@ -107,6 +107,18 @@ $$P(x\mid\text{mb}(X))\propto P(x\mid\text{par}(X))\prod_{C\in\text{children}}P(
 <p>Estimate: $\hat P(q|e)=\frac{\sum_{\text{samples with }q}w}{\sum w}$. <b>Adversarial for rejection</b> (PS9): put evidence on a very unlikely value (e.g. a child that is true w.p. $10^{-4}$), so almost every sample is thrown away.</p>
 <p><span class="ex">Exam:</span> LW for $P(B|+j,+m)$ in the alarm net: sample B, E, A from their CPTs; if A=+a, the weight is $P(+j|+a)P(+m|+a)=.9\cdot.7=.63$; if A=−a, the weight is $.05\cdot.01=.0005$. Gibbs step on A: $P(a\mid b,e,j,m)\propto P(a|b,e)P(j|a)P(m|a)$.</p>
 <div class="warn"><b>Exam traps (BN/sampling).</b> Evidence can <i>create</i> dependence (v-structure) as well as remove it. VE's answer doesn't depend on the order, only its cost does. Rejection sampling with no evidence = prior sampling. LW never samples evidence vars, and neither does Gibbs. All four estimators are consistent (exact as N→∞); only Gibbs gives correlated samples.</div>
+<h2 class="c6">WORKED: RL &amp; INFERENCE BY HAND</h2>
+<p><b>Passive RL, CS188 episodes</b> (γ=1): E1, E2 = B→C→D→exit; E3 = E→C→D→exit; E4 = E→C→A→exit. Steps cost −1, exit D +10, exit A −10.</p>
+<table><tr><th>Method</th><th>Result</th></tr>
+<tr><td>Direct eval</td><td>A −10, B +8, C +4, D +10, E −2 (E's only returns: +8, −12)</td></tr>
+<tr><td>Model-based</td><td>$\hat T(C,\text{east},D)=.75$, $\hat T(C,\text{east},A)=.25$; all other transitions 1.0. Solve: C = −1 + .75(10) + .25(−10) = 4, so B = E = <b>3</b></td></tr></table>
+<p>Direct evaluation gives B=8 and E=−2 even though both go through C: it ignores the Bellman links. TD shares C's value, so it fixes this.</p>
+<p><b>Gibbs step</b>: resample A given $+b,\neg e,+j,+m$: $\propto P(a|b,\neg e)P(j|a)P(m|a)$ → $(.94)(.9)(.7)=.592$ vs. $(.06)(.05)(.01)=.00003$, so $P(+a|\cdot)\approx.99995$.</p>
+<p><b>Parameter counts</b>: the alarm net has 1+1+4+2+2 = <b>10</b> free numbers vs. $2^5-1=31$ for the joint. A Boolean node with k Boolean parents has $2^k$.</p>
+<p><b>VE hand-trace</b>: write a factor list → pick H → multiply every factor containing H (new factor over the union of their vars, minus H after summing) → record its size ($d^{\#vars}$) → repeat. The answer is the same for any order; the cost isn't.</p>
+<p><b>Particle reweighting</b>: particles at x = 1, 2, 2, 3 with $P(e|x)$ = .1, .6, .3 → weights .1, .6, .6, .3 (sum 1.6) → resample: $P(x{=}2)=1.2/1.6=.75$, $P(1)=.0625$, $P(3)=.1875$.</p>
+<div class="warn"><b>Exam traps (RL/MDP).</b> Q-learning needs no model; extracting π from V needs T and R. Exploration functions are better than ε-greedy on <b>regret</b>, not on final policy. Approximate Q has no convergence guarantee. VI's values converge more slowly than its greedy policy. γ=1 with no terminal state can make values infinite.</div>
+
 
 </div></div>
 
@@ -163,10 +175,11 @@ batch: all data · stochastic: one example · mini-batch: B examples</pre>
 <p><span class="ex">Exam:</span> w=[−3,4,2], x=[1,2,0]: w·x=5 → $\sigma(5)=.9933$. Multiclass $w_1{=}[-3,4,2],w_2{=}[2,2,7],w_3{=}[0,-1,0]$: scores 5, 6, −2 → softmax .2689, .7310, .0002 (pick class 2).</p>
 <p>Perceptron = hard step and updates only on mistakes. Logistic = soft σ and every example pushes ∝ $(y-\sigma)$. Among separating boundaries, logistic prefers the one with the widest probabilistic margin.</p>
 
-<h2 class="c4">18 · NEURAL NETWORKS</h2>
-<p>Linear models can't do XOR. Stack layers: $h=g(W_1x+b_1)$, $\hat y=\text{softmax}(W_2h+b_2)$, with nonlinearity g = ReLU $\max(0,z)$, sigmoid, or tanh (without g the stack collapses to one linear map). The last layer is logistic regression on <b>learned features</b>. Universal approximation: one wide enough hidden layer can fit any continuous function.</p>
-<p><b>Backprop</b> = the chain rule, applied from the output backward, reusing intermediate values. For softmax + cross-entropy, $\partial L/\partial z_{out}=\hat y-y$. Then $\partial L/\partial W=\delta\,h^\top$, $\delta_{prev}=(W^\top\delta)\odot g'(z)$. Train with (mini-batch) SGD or Adam. The loss is non-convex, so initialization matters.</p>
-<p><b>Overfitting control</b>: <b>early stopping</b> (track validation loss; keep the best checkpoint, as with PS10's best_model.pth), <b>L2 / weight decay</b> $+\lambda\|w\|^2$ (gradient $+2\lambda w$), dropout, more data. In PyTorch: <code>loss.backward()</code> computes gradients, <code>opt.step()</code> updates.</p>
+<h2 class="c4">18 · NEURAL NETWORKS (L23)</h2>
+<p>Learn the <b>features</b> instead of hand-designing them. The last layer is still logistic regression. Layer (row-vector convention): $h=g(xW)$, with x of shape (1, dim(x)) or (batch, dim(x)), W of shape (dim(in), dim(out)), and h of shape (batch, dim(out)). <b>A weight matrix's shape = (layer input dim, # neurons)</b>. Batching stacks inputs as rows, and g is applied row by row. g = ReLU $\max(0,z)$, sigmoid, or tanh. <b>Without a nonlinearity</b>, layers collapse into one linear map ($w_1(w_{11}x_1+\dots)+\dots=\phi(ax_1+bx_2+cx_3)$). Sometimes there is no g on the last layer.</p>
+<p><b>Log loss / binary cross-entropy</b> ($y\in\{0,1\}$): $-\sum_i[y_i\log p_i+(1-y_i)\log(1-p_i)]$. <span class="ex">L23 example</span> (log base 10): y=1, p=.1 → 1; y=0, p=0 → 0; y=1, p=.8 → .1; total <b>1.1</b>. Regression uses squared error.</p>
+<p><b>Training</b>: predict → loss → gradient descent $w\leftarrow w-\alpha\nabla_w\text{loss}$. <b>Backprop/autodiff</b> = the chain rule, caching values on the forward pass and then doing a backward pass, at cost comparable to the forward pass (PyTorch/TF/JAX do it for you). <span class="ex">L23:</span> $g=w_1^4w_2+5w_1$ at $w=(2,3,2)$: a=$w_1^4$=16, b=a$w_2$=48, c=5$w_1$=10, g=<b>58</b>; $\partial g/\partial w_1=4w_1^3w_2+5=$<b>101</b>, $\partial g/\partial w_2=w_1^4=$<b>16</b>, $\partial g/\partial w_3=0$. Softmax+CE: $\partial L/\partial z=\hat y-y$.</p>
+<p><b>Universal approximation</b>: a 2-layer net with enough hidden units can approximate any continuous function, but that invites overfitting. <b>Prevent overfitting</b>: early stopping (stop when held-out accuracy drops; keep the best checkpoint), <b>weight regularization</b> $\max_w\sum_i\log P(y_i|x_i;w)-\frac{\lambda}{2}\sum_jw_j^2$ (λ ≈ 0.1 to 0.0001). Why: with one point f=1, y=+1, maximizing $\log\sigma(w)$ sends w→∞. Also dropout. <b>Ockham's razor</b>: simplicity via a smaller hypothesis space (fewer features/neurons, NB independence) or regularization (Laplace smoothing, small weights).</p>
 <div class="warn"><b>Exam traps (ML).</b> NB's independence assumption is usually false, yet it still classifies well. Bigger k → less overfitting but can underfit. Perceptron (from w=0) ignores the learning rate's scale, and on separable data it stops updating. Logistic regression's loss is convex, so a zero gradient means the global optimum. Training loss always ↓ with more capacity; validation loss is U-shaped. Hyperparameters (k, α, epochs, λ, hidden size) are chosen on held-out data, never on test. Q-learning with ε=1 still learns Q* (off-policy) but earns little reward while learning (high regret).</div>
 
 <h3>Classifier comparison</h3>
@@ -190,6 +203,14 @@ batch: all data · stochastic: one example · mini-batch: B examples</pre>
 <tr><td>Hidden state over time</td><td>HMM forward / Viterbi / particle filter</td></tr>
 <tr><td>Learn a model from labeled data</td><td>NB / perceptron / logistic / NN</td></tr></table>
 <div class="warn">Same skeleton everywhere: <b>sum</b> (expectation, marginalization) vs. <b>max</b> (decision, MAP). Expectimax↔minimax, policy evaluation↔value iteration, forward↔Viterbi, TD↔Q-learning.</div>
+<h2 class="c6">HAND-TRACE RECIPES (FINAL)</h2>
+<p><b>Viterbi table</b> (umbrella model, U on day 1 and day 2): $m_1=(.45,.10)$. $m_2(r)=.9\max(.7\cdot.45,\,.3\cdot.10)=.2835$ (←r). $m_2(s)=.2\max(.3\cdot.45,\,.7\cdot.10)=.027$ (←r). Best path: r, r. Keep the arg-max of each cell as its back-pointer.</p>
+<p><b>Perceptron trace</b> (≥0 ⇒ +1): w=(0,0). f=(1,2), y*=−1: score 0 → predicts +1, wrong → w=(−1,−2). f=(2,−1), y*=+1: score 0 → +1, right → no change. Always state the tie rule.</p>
+<p><b>NB with Laplace</b>: 4 spam and 2 ham emails; "free" appears in 3 spam and 0 ham. Binary feature, k=1: $P(\text{free}|s)=\frac{3+1}{4+2}=.67$, $P(\text{free}|h)=\frac{0+1}{2+2}=.25$; $P(s)=4/6$. Score $\propto P(y)\prod P(f_i|y)$, then normalize.</p>
+<p><b>Logistic GD step</b>: w=(0,0), f=(1,2), y=1, α=.1: σ(0)=.5, ∇ll = (1−.5)f = (.5, 1) → w=(.05, .10) (ascent).</p>
+<p><b>MLP size</b>: d→h→c with biases has $(d{+}1)h+(h{+}1)c$ params; e.g. 2→4→3: 12+15 = <b>27</b>. Shapes: W1 (d,h), W2 (h,c); a batch of B gives (B,h), then (B,c).</p>
+<p><b>d-sep drill</b> (alarm B→A←E, A→J, A→M): B⊥E ✓. B⊥E | J ✗ (J is a descendant of the v-structure's middle node A). J⊥M | A ✓. J⊥M ✗. B⊥J | A ✓.</p>
+
 
 </div></div>
 <script>

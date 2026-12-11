@@ -523,6 +523,153 @@ Trivial heuristics bound the lattice: $h \equiv 0$ (gives UCS) at the bottom, $h
 - When hand-tracing, keep a table of node, $g$, $h$, $f$, parent. If a node already on the frontier is reached again, keep the smaller $g$. Skip anything already closed.
 </div>
 
+## Recitation workout: Pacfriends, and auditing a heuristic by brute force
+
+### The puzzle
+
+Recitation 3 has a lovely problem (borrowed from CS188). Pacman has turned the tables and is hunting ghosts on an $M \times N$ grid. There are $G$ ghosts, all identical, and they never move. Pacman has $P - 1$ Pacfriends, all identical to him. Every turn each Pacman moves one square (up, down, left, right); if two of them would land on the same square, they don't move. Stepping onto a ghost eats it. A turn costs 1 no matter how many Pacmen move. The goal is a board with no ghosts.
+
+Two questions get asked. First, how big is the state space? Use the counting rule from Chapter 1: product of the number of values of each thing that *changes*.
+
+- $P = 1$: Pacman's square ($MN$ choices) times, for each ghost, "eaten or not" ($2^G$). The ghosts' positions never change, so they're part of the problem, not the state. Answer: $MN \cdot 2^G$.
+- $P = G$: now $P$ Pacmen, but they're *indistinguishable*, so swapping two of them gives the same state. We choose a *set* of $P$ squares: $\binom{MN}{P}$, not $(MN)^P$. Answer: $\binom{MN}{P}\, 2^G$.
+
+Second, for a list of heuristics: admissible, consistent, both, or neither? On paper you hunt for a counterexample. But here's a trick I like better when I'm unsure: shrink the problem until a computer can *solve it exactly everywhere*. Compute the true cost-to-go $h^*(s)$ for every state with a backwards BFS from the goal states. Then admissibility is just "is $h(s) \le h^*(s)$ for every $s$?" and consistency is "is $h(s) \le 1 + h(s')$ for every move $s \to s'$?" A brute-force audit can't prove a heuristic is good on *every* grid, but it finds counterexamples instantly, and it's a great way to check your intuition.
+
+### The code
+
+```python
+from itertools import combinations, product
+from collections import deque
+from math import comb
+
+ROWS, COLS = 3, 4
+CELLS = [(r, c) for r in range(ROWS) for c in range(COLS)]
+GHOSTS = [(1, 1), (1, 2), (1, 3)]          # three ghosts in a row (they never move)
+MOVES = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+
+def pac_step(pacs, ghosts, moves):
+    """Apply one joint move. Walls (grid edge) block a move; Pacmen whose
+    targets collide stay where they are. Ghosts under a Pacman are eaten."""
+    pacs = list(pacs)
+    target = []
+    for (r, c), (dr, dc) in zip(pacs, moves):
+        nr, nc = r + dr, c + dc
+        target.append((nr, nc) if 0 <= nr < ROWS and 0 <= nc < COLS else (r, c))
+    while len(set(target)) < len(target):              # collision: those Pacmen don't move
+        clash = {t for t in target if target.count(t) > 1}
+        target = [p if t in clash else t for p, t in zip(pacs, target)]
+    return frozenset(target), ghosts - frozenset(target)
+
+def pac_states(P):
+    """Every legal state: P indistinguishable Pacmen + which ghosts are still alive."""
+    out = []
+    for pacs in combinations(CELLS, P):
+        for k in range(len(GHOSTS) + 1):
+            for alive in combinations(GHOSTS, k):
+                if not set(pacs) & set(alive):          # no Pacman standing on a live ghost
+                    out.append((frozenset(pacs), frozenset(alive)))
+    return out
+
+def pac_true_costs(P):
+    """h*(s) for every state: BFS backwards from all goal states (no ghosts left)."""
+    states = pac_states(P)
+    succ = {s: {pac_step(sorted(s[0]), s[1], m) for m in product(MOVES, repeat=P)} for s in states}
+    pred = {s: [] for s in states}
+    for s in states:
+        for t in succ[s]:
+            pred[t].append(s)
+    hstar = {s: 0 for s in states if not s[1]}
+    queue = deque(hstar)
+    while queue:
+        t = queue.popleft()
+        for s in pred[t]:
+            if s not in hstar:
+                hstar[s] = hstar[t] + 1
+                queue.append(s)
+    return states, succ, hstar
+
+def md(a, b): return abs(a[0] - b[0]) + abs(a[1] - b[1])
+
+def audit(P, heuristics):
+    states, succ, hstar = pac_true_costs(P)
+    G = len(GHOSTS)
+    size = COLS * ROWS * 2 ** G if P == 1 else comb(ROWS * COLS, P) * 2 ** G
+    print(f"P={P}: formula says {size} states ({len(states)} legal: no Pacman on a live ghost)")
+    for name, h in heuristics:
+        over = [s for s in states if h(s) > hstar[s]]
+        jumps = [(s, t) for s in states for t in succ[s] if h(s) > 1 + h(t)]
+        verdict = {(True, True): "both", (True, False): "admissible only",
+                   (False, True): "consistent only", (False, False): "neither"}[(not over, not jumps)]
+        line = f"  {name:34s} {verdict}"
+        if over:
+            s = max(over, key=lambda s: h(s) - hstar[s])
+            line += f"  e.g. Pacmen {sorted(s[0])}, ghosts {sorted(s[1])}: h={h(s):g} > h*={hstar[s]}"
+        print(line)
+
+nearest = lambda pacs, ghosts: [min(md(p, g) for g in ghosts) for p in pacs]
+audit(1, [("(ii)  sum of distances to ghosts", lambda s: sum(md(p, g) for p in s[0] for g in s[1])),
+          ("(iii) #ghosts x max distance", lambda s: len(s[1]) * max([md(p, g) for p in s[0] for g in s[1]], default=0)),
+          ("(iv)  #ghosts left", lambda s: len(s[1]))])
+audit(3, [("(ii)  max over Pacmen of nearest", lambda s: max(nearest(s[0], s[1])) if s[1] else 0),
+          ("(iii) min over Pacmen of nearest", lambda s: min(nearest(s[0], s[1])) if s[1] else 0),
+          ("(iv)  #ghosts left", lambda s: len(s[1])),
+          ("(v)   #ghosts left / P", lambda s: len(s[1]) / 3)])
+```
+
+```text
+P=1: formula says 96 states (84 legal: no Pacman on a live ghost)
+  (ii)  sum of distances to ghosts   neither  e.g. Pacmen [(0, 0)], ghosts [(1, 1), (1, 2), (1, 3)]: h=9 > h*=4
+  (iii) #ghosts x max distance       neither  e.g. Pacmen [(0, 0)], ghosts [(1, 1), (1, 2), (1, 3)]: h=12 > h*=4
+  (iv)  #ghosts left                 both
+P=3: formula says 1760 states (1159 legal: no Pacman on a live ghost)
+  (ii)  max over Pacmen of nearest   neither  e.g. Pacmen [(0, 0), (0, 1), (0, 3)], ghosts [(1, 3)]: h=4 > h*=1
+  (iii) min over Pacmen of nearest   both
+  (iv)  #ghosts left                 neither  e.g. Pacmen [(0, 1), (0, 2), (0, 3)], ghosts [(1, 1), (1, 2), (1, 3)]: h=3 > h*=1
+  (v)   #ghosts left / P             both
+```
+
+### What just happened
+
+We used a $3 \times 4$ grid with three ghosts in a row along the middle, so $MN = 12$, $G = 3$. The formula counts agree with the problem's answers: $12 \cdot 2^3 = 96$ for one Pacman and $\binom{12}{3} \cdot 2^3 = 1760$ for three. (A few of those are impossible, like a Pacman standing on a ghost that's still alive, which is why fewer are "legal". The exam's "minimal representation" means the formula.)
+
+Now the verdicts, which match the official solutions exactly.
+
+**One Pacman.** The sum of Manhattan distances to every ghost is *neither*. With ghosts in a row, Pacman eats them in one sweep, but the sum counts the walk to the far ghost *and* the walks to the near ones, which overlap. The recitation's version: ghosts at distance 1, 2, 3 in a line, $h = 6$, but $h^* = 3$. Our audit found its own instance: $h = 9 > h^* = 4$. Number-of-ghosts times max-distance is even worse. But **number of ghosts left** is both: one Pacman eats at most one ghost per move, so you need at least that many moves, and $h$ drops by at most 1 per move.
+
+**$P = G$ Pacmen.** Now several ghosts can vanish in a single turn, and that changes everything.
+
+- **Max over Pacmen of distance to nearest ghost:** neither. It listens to the Pacman who is *farthest* from the action. In the printed state, one Pacman is sitting right next to the last ghost ($h^* = 1$), but another one is 4 away, so $h = 4$.
+- **Min over Pacmen of distance to nearest ghost:** both. Nothing can be eaten before *some* Pacman reaches *some* ghost, so it's a lower bound. And in one move every Pacman moves at most 1, so the min distance drops by at most 1 (eating a ghost can only make it go *up*): consistent.
+- **Number of ghosts left:** neither. Three Pacmen each above a ghost eat all three in one move: $h = 3$, $h^* = 1$. The heuristic that was perfect for one Pacman breaks the moment several ghosts can disappear per step.
+- **Ghosts left divided by $P$:** both. It's at most $G/P = 1$, which can't exceed $h^*$ for any non-goal state (you need at least one move). And one move drops it by at most $G/P = 1$.
+
+The lesson in that last pair is the one to carry into the exam: a heuristic's validity depends on the *action model*. "At most one ghost per move" made the count admissible; "up to $P$ ghosts per move" means you must divide by $P$. That's the relaxation idea again: the relaxed problem must allow at least as much progress per step as the real one.
+
+<div class="algo" markdown="1">
+**Algorithm card — checking admissibility and consistency**
+
+1. On paper: try to build a state where $h$ overestimates (often: everything lined up, or several things finished in one move). One counterexample kills admissibility, and with it consistency.
+2. Admissible: show $h(s)$ is the cost of a relaxed problem, or argue "each move reduces the true remaining work by at most $\Delta$, and $h$ counts work in units of $\Delta$".
+3. Consistent: show one step of cost $c$ can lower $h$ by at most $c$. (Increases are always fine.)
+4. By computer, on a small instance: $h^*$ from a backwards BFS/Dijkstra from all goal states, then check every state and every edge.
+
+Consistent $\Rightarrow$ admissible, by telescoping along an optimal path $n_1 \to \cdots \to n_k$ (the goal):
+
+$$h(n_1) \le c(n_1,n_2) + h(n_2) \le \cdots \le \sum_{i=1}^{k-1} c(n_i, n_{i+1}) + h(n_k) = h^*(n_1).$$
+
+State-space counts: one agent $MN\cdot 2^G$; $P$ indistinguishable agents $\binom{MN}{P} 2^G$; $P$ distinguishable agents $(MN)^P 2^G$.
+</div>
+
+<div class="trap" markdown="1">
+**Watch out (more exam traps)**
+
+- **Indistinguishable agents:** count positions with $\binom{MN}{P}$, not $(MN)^P$. Stationary things (ghosts, walls) contribute only their eaten/not-eaten bits.
+- "Number of goals left" is admissible only if at most one goal can be completed per unit of cost. If $k$ can be completed at once, divide by $k$.
+- **Sums** of distances to several targets usually overestimate (the trips overlap). **Max** of distances to targets is safe for one agent; for many agents, take the **min** over agents.
+- If you prove a heuristic is not admissible, it is automatically not consistent (consistent implies admissible).
+</div>
+
 ## The whole chapter on one napkin
 
 - A heuristic $h(n)$ estimates remaining cost. UCS uses $g$, greedy uses $h$, A\* uses $f = g + h$: same loop, different priority.
@@ -533,3 +680,5 @@ Trivial heuristics bound the lattice: $h \equiv 0$ (gives UCS) at the bottom, $h
 - Unknown $h(B)$: intersect $h(X) - c \le h(B) \le h(X) + c$ over neighbors; admissibility adds $h(B) \le h^*(B)$.
 - Good heuristics are exact costs of **relaxed problems**. Dominating heuristics expand fewer nodes. Max of admissibles is admissible.
 - Weighted A\* ($f = g + w h$) is faster and costs at most $w\,C^*$.
+- Validity depends on the action model: "ghosts left" is admissible with one Pacman, but with $P$ Pacmen you must divide by $P$. Audit small instances by computing $h^*$ exactly.
+- Indistinguishable agents: $\binom{MN}{P}$ position sets, not $(MN)^P$.

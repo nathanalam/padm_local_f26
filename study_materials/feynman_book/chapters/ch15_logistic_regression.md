@@ -478,6 +478,217 @@ zero can be solved by hand. In the ML literature these are called *generative* a
 - On **separable** data the MLE does not exist at a finite $w$: $|w|$ grows without bound. Regularization or early stopping fixes this.
 - Batch GD: one step per epoch. SGD: $N$ steps per epoch. Mini-batch: $N/J$ steps per epoch.
 - Too large a learning rate can oscillate or diverge even on a convex problem.
+- The gradient is perpendicular to the contour lines. A path that runs *along* a contour cannot be gradient ascent or descent.
+- Gradient *descent* on a loss subtracts the gradient: for squared loss, $b \leftarrow b - \alpha\sum_i(c + bx_i - y_i)x_i$.
+- With many local optima, random restarts (or perturb-and-reclimb) help; random step signs and growing learning rates do not.
+</div>
+
+## 15.5 Recitation workout: reading gradient paths
+
+Recitation 11 asks a handful of optimization questions that you answer by *looking*, not by computing. Let's
+compute anyway, because then the looking becomes obvious.
+
+### Which pictures could be gradient ascent, and with what step size?
+
+The recitation shows four contour plots of the same function. The contour labels read 0 at the center and
+$-4, -8, \dots, -16$ going outward, so the function is a hill with its top in the middle, and gradient
+*ascent* should climb toward the center. Path A creeps in along a smooth curve, path C zig-zags in, path D
+leaps back and forth with growing jumps, and path B goes *around* the hill along a contour. Which could be
+gradient ascent? Here is a hill of the same shape, three learning rates, and a walk around a contour:
+
+```python
+def bowl(p):
+    """A concave 'hill' with its top (value 0) at the origin; contours are ellipses, wider in x."""
+    return -(0.5 * p[0] ** 2 + 2.0 * p[1] ** 2)
+
+def bowl_grad(p):
+    return np.array([-p[0], -4.0 * p[1]])
+
+for alpha, tag in [(0.05, "small"), (0.4, "medium"), (0.55, "too big")]:
+    p = np.array([4.0, 2.0])
+    values, ys = [bowl(p)], [p[1]]
+    for step in range(20):
+        p = p + alpha * bowl_grad(p)                 # gradient ASCENT: step along +gradient
+        values.append(bowl(p)); ys.append(p[1])
+    flips = sum(np.sign(a) != np.sign(b) for a, b in zip(ys, ys[1:]))
+    print(f"alpha={alpha:<5}({tag:7s}) f: " + " ".join(f"{values[i]:7.2f}" for i in (0, 1, 2, 5, 10, 20))
+          + f"   y changed sign {flips:2d} times")
+
+# A path that walks AROUND a contour (like figure B). Compare its direction with the gradient.
+for t in np.linspace(0.3, 2.8, 4):
+    p = np.array([4 * np.cos(t), 2 * np.sin(t)])          # a point on the contour f = -8
+    tangent = np.array([-4 * np.sin(t), 2 * np.cos(t)])   # direction of travel along the contour
+    g = bowl_grad(p)
+    print(f"contour point ({p[0]:5.2f}, {p[1]:5.2f}): f = {bowl(p):.1f}, "
+          f"cos(travel direction, gradient) = {abs(np.dot(tangent, g)) / (np.linalg.norm(tangent) * np.linalg.norm(g)):.2f}")
+```
+
+```text
+alpha=0.05 (small  ) f:  -16.00  -12.34   -9.79   -5.65   -2.96   -1.03   y changed sign  0 times
+alpha=0.4  (medium ) f:  -16.00   -5.76   -2.07   -0.10   -0.00   -0.00   y changed sign 20 times
+alpha=0.55 (too big) f:  -16.00  -13.14  -16.92  -49.54 -306.70 -11758.17   y changed sign 20 times
+contour point ( 3.82,  0.59): f = -8.0, cos(travel direction, gradient) = 0.00
+contour point ( 1.69,  1.81): f = -8.0, cos(travel direction, gradient) = 0.00
+contour point (-1.54,  1.85): f = -8.0, cos(travel direction, gradient) = 0.00
+contour point (-3.77,  0.67): f = -8.0, cos(travel direction, gradient) = 0.00
+```
+
+The three learning rates reproduce three of the pictures. With $\alpha = 0.05$ every step goes uphill,
+gently, and $y$ never changes sign: a smooth curve into the top, **path A**. With $\alpha = 0.4$ the
+steep direction ($y$, where the curvature is 4) overshoots on every step, so $y$ flips sign every time, but the
+overshoots shrink: a zig-zag that still converges, **path C**. With $\alpha = 0.55$ the overshoot in $y$
+is bigger than the distance to the top ($|1 - 4\alpha| = 1.2 > 1$): the zig-zag grows and $f$ plummets,
+**path D**. So the learning rates rank **D > C > A**, exactly the official answer. (D's path is still
+"gradient ascent with a learning rate"; it is just a learning rate that diverges. That is why D counts as a
+valid picture.)
+
+Path B is the impostor. Along a contour, $f$ never changes (it stays at $-8$), and the direction of
+travel is *perpendicular* to the gradient: the cosine is exactly 0. The gradient always points straight
+across the contour lines, uphill; a step of gradient ascent can never slide along one. So: **A, C, D yes;
+B no.**
+
+One correction to the official write-up: it says the valid paths move "outward from the center (the
+minimum of this convex bowl)". Read the contour labels: the center is 0 and the outer rings are $-16$, so
+the center is the **maximum** of a concave hill, and the valid paths move *inward*, toward it. The answer
+(A, C, D) is right; the description of the direction is backwards.
+
+### Many local maxima: what actually helps?
+
+Plain gradient ascent climbs the nearest hill and stops on top of it. If the landscape has many hills,
+which tricks find a higher one? The recitation offers four: perturb-and-restart, many random starts,
+flipping the sign of the step at random, and a learning rate that grows every step.
+
+```python
+def bumpy(x):
+    """Many local maxima: a wiggle on top of a broad hump. Global max near x = 2.62."""
+    return np.sin(3 * x) + 0.3 * x - 0.05 * x ** 2
+
+def bumpy_grad(x):
+    return 3 * np.cos(3 * x) + 0.3 - 0.1 * x
+
+def climb(x, alpha=0.02, steps=500):
+    for _ in range(steps):
+        x = x + alpha * bumpy_grad(x)
+    return x
+
+rng_b = np.random.default_rng(0)
+x_basic = climb(-4.0)
+print(f"basic ascent from x=-4       : x = {x_basic:6.3f}, f = {bumpy(x_basic):.3f}")
+
+x_best = x_basic                                       # perturb-and-restart, K = 20
+for _ in range(20):
+    x_try = climb(x_best + rng_b.normal(0, 1.5))
+    if bumpy(x_try) > bumpy(x_best):
+        x_best = x_try
+print(f"perturb + re-climb, K=20     : x = {x_best:6.3f}, f = {bumpy(x_best):.3f}")
+
+ends = [climb(x0) for x0 in rng_b.uniform(-5, 5, size=20)]   # N = 20 independent starts
+x_multi = max(ends, key=bumpy)
+print(f"20 random starts, keep best  : x = {x_multi:6.3f}, f = {bumpy(x_multi):.3f}")
+
+x = -4.0                                               # random sign on the step: a random walk
+for _ in range(500):
+    x = x + rng_b.choice([-1, 1]) * 0.02 * bumpy_grad(x)
+print(f"random-sign learning rate    : x = {x:6.3f}, f = {bumpy(x):.3f}")
+
+x = -4.0                                               # learning rate grows every step
+for t in range(500):
+    x = x + 0.02 * (1 + t) * bumpy_grad(x)
+print(f"linearly growing learning rate: x = {x:6.3f}, f = {bumpy(x):.3f}")
+```
+
+```text
+basic ascent from x=-4       : x = -3.591, f = -0.747
+perturb + re-climb, K=20     : x =  2.622, f = 1.443
+20 random starts, keep best  : x =  2.622, f = 1.443
+random-sign learning rate    : x = -3.591, f = -0.747
+linearly growing learning rate: x = 27.517, f = -28.840
+```
+
+Started at $x=-4$, plain ascent gets stuck on a local bump with $f = -0.75$. Kicking the solution
+randomly and re-climbing, keeping the best of $K$ tries, finds the global maximum ($f = 1.44$ at
+$x\approx 2.62$). So do 20 independent random starts. Both are **yes**. A random sign on the step turns
+the method into half ascent, half descent: it just jitters around the same bump (here it ended at the same
+point). A learning rate that grows linearly eventually takes absurd steps and flies off the hill entirely
+($x = 27.5$, $f = -28.8$). Both are **no**. This is the same insight as random restarts in local search, in
+continuous clothing.
+
+### The gradient for linear regression
+
+Regression question: predict $\hat y^{(i)} = c + b x_1^{(i)}$, with loss
+$\frac12\sum_i(\hat y^{(i)} - y^{(i)})^2$. What is the gradient descent update for $b$? Chain rule: the
+derivative of $\frac12 r^2$ is $r$, and $\partial\hat y/\partial b = x_1$. So
+
+$$b \leftarrow b - \alpha\sum_{i=1}^N\big(c + b x_1^{(i)} - y^{(i)}\big)\,x_1^{(i)}.$$
+
+Minus, because we are *descending* a loss. Check it and use it:
+
+```python
+rng_c = np.random.default_rng(1)
+x1 = rng_c.uniform(0, 4, size=30)
+y_reg = 1.5 + 0.8 * x1 + 0.3 * rng_c.standard_normal(30)          # true c = 1.5, b = 0.8
+
+def sq_loss(c, b):
+    return 0.5 * np.sum((c + b * x1 - y_reg) ** 2)
+
+c, b = 0.0, 0.0
+dL_db = np.sum((c + b * x1 - y_reg) * x1)                       # the recitation's formula
+h = 1e-6
+print(f"dLoss/db at (0,0): formula {dL_db:.4f}   finite difference "
+      f"{(sq_loss(c, b + h) - sq_loss(c, b - h)) / (2 * h):.4f}")
+alpha_r = 0.002
+for it in range(5000):
+    r = c + b * x1 - y_reg                                      # residuals
+    c, b = c - alpha_r * np.sum(r), b - alpha_r * np.sum(r * x1)   # DESCENT: minus the gradient
+b_ls, c_ls = np.polyfit(x1, y_reg, 1)                          # closed-form least squares
+print(f"gradient descent: c = {c:.4f}, b = {b:.4f}    least squares: c = {c_ls:.4f}, b = {b_ls:.4f}")
+```
+
+```text
+dLoss/db at (0,0): formula -224.9505   finite difference -224.9505
+gradient descent: c = 1.4444, b = 0.8234    least squares: c = 1.4444, b = 0.8234
+```
+
+The formula matches the finite difference, and gradient descent lands on exactly the closed-form least
+squares line. (Linear regression, unlike logistic regression, *does* have a closed form; we use gradient
+descent here because the question asks about it, and because it is the same machine that trains everything
+else.) The wrong options in the recitation are: a plus sign (that is ascent on a loss), forgetting the factor
+$x_1^{(i)}$ (that is the gradient for $c$, not $b$), or dropping the prediction from the residual.
+
+### Logistic regression on a table that is secretly XOR
+
+The last dataset: $y = 1$ for $(x_1,x_2,x_3) = (1,0,0)$ and $(0,1,0)$, $y = 0$ for $(1,1,0)$ and
+$(0,0,0)$. What shape is logistic regression's decision boundary? **Linear**, always: it is the set where
+$w\cdot x = 0$. But look at the data: $x_3$ is always 0 (useless), and $y$ is the XOR of $x_1$ and $x_2$.
+So the trap is that a linear boundary *cannot* classify these points.
+
+```python
+X_rec = np.array([[1, 0, 0, 1], [0, 1, 0, 1], [1, 1, 0, 1], [0, 0, 0, 1]], dtype=float)  # x1,x2,x3,bias
+y_rec = np.array([1, 1, 0, 0])
+w_rec = np.zeros(4)
+for epoch in range(5000):
+    w_rec = w_rec - 1.0 * loss_gradient(X_rec, y_rec, sigmoid(X_rec @ w_rec))
+p_rec = sigmoid(X_rec @ w_rec)
+print("weights:", np.round(w_rec, 4), "  P(y=1):", np.round(p_rec, 3),
+      "  correct:", int(np.sum((p_rec > 0.5) == y_rec)), "of 4")
+```
+
+```text
+weights: [0. 0. 0. 0.]   P(y=1): [0.5 0.5 0.5 0.5]   correct: 2 of 4
+```
+
+Not only does it fail, it gives up completely: by symmetry the gradient at $w=0$ is exactly zero, so the best
+it can do is "50% for everyone", which gets 2 of 4 by the $>0.5$ rule. The recitation's follow-up, a neural
+network with three hidden layers of 10 ReLU units on these four points, is solved in Chapter 16 (Section 16.7).
+
+<div class="algo" markdown="1">
+**Algorithm card — reading optimization pictures**
+
+1. Gradient is perpendicular to the contours, pointing toward higher values. Ascent steps cross contours uphill; a path *along* a contour is never gradient ascent/descent.
+2. Learning-rate signature: smooth curve = small; zig-zag that shrinks = medium (overshooting the steep direction); zig-zag that grows = too large (diverges when $|1 - \alpha\lambda_{\max}| > 1$ for curvature $\lambda_{\max}$).
+3. Non-concave objective: gradient ascent finds a *local* max. Help: random restarts, perturb-and-reclimb, keep the best. No help: random step signs, ever-growing step size.
+4. Squared loss $\frac12\sum(c + bx - y)^2$: $\partial/\partial b = \sum(c+bx-y)x$, $\partial/\partial c = \sum(c+bx-y)$; descent subtracts.
+5. Logistic regression's boundary is linear in the features. XOR-shaped data needs new features or a hidden layer.
 </div>
 
 ## The whole chapter on one napkin
@@ -491,3 +702,4 @@ zero can be solved by hand. In the ML literature these are called *generative* a
 - Learning rate: too small crawls, too large oscillates or diverges.
 - Batch (exact, slow), stochastic (fast, noisy), mini-batch (the practical compromise).
 - The loss is convex: one bottom. Separable data pushes $|w|$ to infinity.
+- Reading pictures: steps cross contours at right angles; smooth = small $\alpha$, shrinking zig-zag = medium, growing zig-zag = divergent. Restarts beat local maxima.

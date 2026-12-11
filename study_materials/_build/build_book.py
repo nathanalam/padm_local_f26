@@ -27,11 +27,32 @@ for i, f in enumerate(chapters):
     # escape < and > inside math (outside code fences) so the HTML parser never sees a fake tag
     parts = re.split(r"(^```.*?^```)", src, flags=re.S | re.M)
     def fixmath(m):
-        return m.group(0).replace("<", "\\lt ").replace(">", "\\gt ")
+        return m.group(0).replace("<", "\\lt{}").replace(">", "\\gt{}")
     for k in range(0, len(parts), 2):
         parts[k] = re.sub(r"\$\$.+?\$\$|\$[^$\n]+?\$", fixmath, parts[k], flags=re.S)
     src = "".join(parts)
     src = re.sub(r"\$\$[ \t]*\n(?=[ \t]*\$\$)", "$$\n\n", src)
+    # a one-line $$...$$ glued to the previous line (e.g. inside a list item) is not seen as display math:
+    # give it blank lines, indented as a paragraph of the list item when it follows one
+    parts = re.split(r"(^```.*?^```)", src, flags=re.S | re.M)
+    for k in range(0, len(parts), 2):
+        lines = parts[k].split("\n"); out = []; item_indent = None
+        for ln in lines:
+            m = re.match(r"^([ \t]*)(\d+\.|[-*])[ \t]+", ln)
+            if m: item_indent = len(m.group(0))
+            elif not ln.strip(): pass
+            elif not ln.startswith(" ") and not re.match(r"^[ \t]*\$\$", ln): item_indent = None
+            if re.match(r"^[ \t]*\$\$.+\$\$[ \t]*$", ln) and out and out[-1].strip():
+                body = ln.strip()[2:-2]
+                if item_indent:   # keep it inside the list item: big inline math on its own line
+                    out[-1] = out[-1].rstrip() + "<br>"
+                    out.append(" " * item_indent + "$\\displaystyle " + body + "$")
+                else:
+                    out += ["", ln.strip(), ""]
+                continue
+            out.append(ln)
+        parts[k] = "\n".join(out)
+    src = "".join(parts)
     h = markdown.markdown(src, extensions=md_ext, extension_configs=cfg)
     h = h.replace("<h1>", f'<h1 id="{anchor}">', 1)
     # label output blocks

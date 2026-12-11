@@ -2,9 +2,9 @@
 
 | File | What it is |
 |---|---|
-| `cheatsheet_final_full_course.pdf` | 4-page cheat sheet (2 sheets, double-sided). Pages 1–2 = the original midterm sheet (search, heuristics, motion planning, logic, CSPs, planning, games, MDPs); pages 3–4 = new: RL, probability, Bayes' nets, variable elimination, sampling, HMMs/particle filters (incl. Project 3), Naive Bayes, perceptron, logistic regression, neural nets, plus a course map. |
-| `combined_slides_and_notebooks.pdf` | 1,634 pages: clickable contents + bookmarks. Part I = Lectures 01–08, 10–22 (18 & 19 taken from `homeworks/ps9/`; 09 and 23 were not available). Part II = all 20 notebooks (problem sets, projects, recitation; release + complete versions). |
-| `feynman_style_book_PADM.pdf` | *Thinking Machines, the Feynman Way* — 17 chapters + preface, ~237 pages. Every concept: puzzle → real Python → actual output → explanation → algorithm card (memory aid) → real-world uses → exam traps. |
+| `cheatsheet_final_full_course.pdf` | 4 pages = the allowed two 8.5x11 sheets, double-sided. Print duplex, Letter, 100% scale (no "fit to page"). Pages 1–2 = the original midterm sheet (search, heuristics, motion planning, logic, CSPs, planning, games, MDPs); pages 3–4 = new: RL, probability, Bayes' nets, variable elimination, sampling, HMMs/particle filters (incl. Project 3), Naive Bayes, perceptron, logistic regression, neural nets, plus a course map. |
+| `combined_slides_and_notebooks.pdf` | 1,698 pages: clickable contents + bookmarks. Part I = Lectures 01–08, 10–23 (18 & 19 taken from `homeworks/ps9/`; 09 was not available). Part II = all 20 notebooks (problem sets, projects, recitation; release + complete versions). |
+| `feynman_style_book_PADM.pdf` | *Thinking Machines, the Feynman Way* — preface + 21 chapters, 396 pages. Ch 1–16 course content (each with "Recitation workout" sections solving Recitations 3–11 in code), Ch 17 epilogue, Ch 18–21 final prep (Fall 2024 final, practice final problems 1–7 and 8–14, exam-day playbook). Every concept: puzzle → real Python → actual output → explanation → algorithm card (memory aid) → real-world uses → exam traps. |
 | `feynman_book/chapters/*.md` | Book source (Markdown). |
 | `feynman_book/code/*.py` | Every chapter's code as a runnable script (Python 3 + numpy only), e.g. `python ch08_mdps.py`. |
 | `_build/` | Scripts used to produce the PDFs (need pymupdf, nbconvert, markdown, pymdown-extensions, Chrome, internet for KaTeX). |

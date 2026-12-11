@@ -563,6 +563,183 @@ with $T$ decreasing over time. With a slow enough schedule it finds a global opt
 - **Puzzle and layout engines** — Sudoku solvers are a direct application of constraint propagation, and the same ideas drive layout constraint solvers in user-interface toolkits (for example, Apple's Auto Layout is built on the Cassowary constraint solver).
 </div>
 
+## 5.6 Recitation workout: a potluck and an airport
+
+### The puzzle
+
+Exam CSP questions are rarely "write AC-3". They are "here's a story with ten rules; which rules are unary, how many edges does the graph have, which variable does MRV pick, which value does LCV pick". So let's take the two stories from Recitation 5 and let the machinery from this chapter answer every part. I want you to see that each question is just one of our functions, called once.
+
+**The potluck.** Five staff members, Alvin, Brian, Faraz, Jonathan and Taylor (A, B, F, J, T), each bring one of six dishes: 1 Pho, 2 Apricots, 3 Frozen Yogurt, 4 Fried Rice, 5 Apple Pie, 6 Animal Crackers. The rules, in short: (1) F and B bring different things; (2) A won't bring 1; (3) B brings 2, 3 or 6; (4) F won't bring 2, 4 or 6; (5) J brings 1, 2, 3 or 4; (6) T's item number is lower than J's; (7) T won't bring 6; (8) F's and J's dishes start with the same letter; (9) B's number is higher than A's; (10) J and T each bring something nobody else brings.
+
+Before you look at the code, classify the rules yourself. A rule that mentions one person is unary. Rule (10) sounds like one rule, but it's really a bundle of binary "≠" constraints, J against everyone and T against everyone.
+
+### The code
+
+```python
+from itertools import combinations
+
+def make_csp(variables, domain, unary, binary):
+    """Build a CSP from unary tests and a list of binary rules (X, Y, test). Several rules
+    on the same pair are ANDed into one constraint; each edge is stored both ways."""
+    cons = {}
+    for X, Y, f in binary:
+        for P, Q, g in [(X, Y, f), (Y, X, lambda y, x, f=f: f(x, y))]:
+            old = cons.get((P, Q))
+            cons[(P, Q)] = g if old is None else (lambda x, y, a=old, b=g: a(x, y) and b(x, y))
+    neighbors = {v: sorted({Y for (X, Y) in cons if X == v}) for v in variables}
+    doms = {v: [x for x in domain if v not in unary or unary[v](x)] for v in variables}  # node consistency
+    return CSP(variables, doms, neighbors, lambda X, x, Y, y: cons[(X, Y)](x, y))
+
+def all_solutions(csp, domains):
+    """Every complete consistent assignment inside the given domains (plain enumeration)."""
+    out = []
+    def rec(assignment, i):
+        if i == len(csp.variables):
+            out.append(tuple(assignment[v] for v in csp.variables))
+            return
+        v = csp.variables[i]
+        for x in domains[v]:
+            if consistent(csp, v, x, assignment):
+                assignment[v] = x
+                rec(assignment, i + 1)
+                del assignment[v]
+    rec({}, 0)
+    return out
+
+ITEMS = {1: 'Pho', 2: 'Apricots', 3: 'Frozen Yogurt', 4: 'Fried Rice', 5: 'Apple Pie', 6: 'Animal Crackers'}
+unary = {'A': lambda x: x != 1,                  # (2)
+         'B': lambda x: x in (2, 3, 6),          # (3)
+         'F': lambda x: x not in (2, 4, 6),      # (4)
+         'J': lambda x: x in (1, 2, 3, 4),       # (5)
+         'T': lambda x: x != 6}                  # (7)
+binary = [('F', 'B', lambda f, b: f != b),                         # (1)
+          ('T', 'J', lambda t, j: t < j),                          # (6)
+          ('F', 'J', lambda f, j: ITEMS[f][0] == ITEMS[j][0]),     # (8)
+          ('B', 'A', lambda b, a: b > a)]                          # (9)
+binary += [(u, o, lambda x, y: x != y) for u in 'JT' for o in 'ABFJT' if o != u]   # (10)
+pot = make_csp('ABFJT', range(1, 7), unary, binary)
+
+print('(b) rule 8 explicitly, (F,J) in', [(f, j) for f in range(1, 7) for j in range(1, 7)
+                                       if ITEMS[f][0] == ITEMS[j][0]])
+print('(c) edges:', len({frozenset((X, Y)) for X in pot.variables for Y in pot.neighbors[X]}))
+print('(d) domains after unary rules:', pot.domains)
+print('    MRV picks', min(pot.variables, key=lambda v: (len(pot.domains[v]), v)))
+pre = {v: list(x) for v, x in pot.domains.items()}
+ac3(pot, pre)
+print('    after AC-3, before assigning F:', pre)
+for val in pot.domains['F']:                           # (e) LCV for F, counted the recitation's way
+    doms = {v: list(x) for v, x in pre.items()}
+    doms['F'] = [val]
+    ok = ac3(pot, doms)
+    sols = all_solutions(pot, doms) if ok else []
+    left = {v: x for v, x in doms.items() if v != 'F'} if ok else 'wiped out'
+    print(f'(e) F={val}: {len(sols)} solutions, domains left {left}')
+```
+
+```text
+(b) rule 8 explicitly, (F,J) in [(1, 1), (2, 2), (2, 5), (2, 6), (3, 3), (3, 4), (4, 3), (4, 4), (5, 2), (5, 5), (5, 6), (6, 2), (6, 5), (6, 6)]
+(c) edges: 9
+(d) domains after unary rules: {'A': [2, 3, 4, 5, 6], 'B': [2, 3, 6], 'F': [1, 3, 5], 'J': [1, 2, 3, 4], 'T': [1, 2, 3, 4, 5]}
+    MRV picks B
+    after AC-3, before assigning F: {'A': [2, 3, 4, 5], 'B': [3, 6], 'F': [3, 5], 'J': [2, 4], 'T': [1, 2, 3]}
+(e) F=1: 0 solutions, domains left wiped out
+(e) F=3: 5 solutions, domains left {'A': [2, 3, 5], 'B': [6], 'J': [4], 'T': [1, 2]}
+(e) F=5: 3 solutions, domains left {'A': [3, 4, 5], 'B': [6], 'J': [2], 'T': [1]}
+```
+
+### What just happened
+
+Part (a): the unary rules are exactly the five entries in `unary`, rules 2, 3, 4, 5 and 7. Part (b): "same first letter" is an *implicit* constraint, a rule you have to think about; the explicit version is the list of allowed pairs, and the code just lists every pair of dishes whose names start with the same letter (P alone; A for 2, 5, 6; F for 3, 4). Part (c): nine edges. Count them by pairs of people, not by rules: F–B, T–J, F–J, B–A, plus J–A, J–B, T–A, T–B, T–F from rule 10. Rule 10's J–F and J–T land on pairs that already have an edge, so they don't add new ones. Part (d): after the unary rules B and F both have three values; the alphabet breaks the tie, so MRV picks B.
+
+Part (e) is the interesting one. Look at the line "after AC-3, before assigning F": arc consistency alone already threw out F = 1 (Pho is the only P dish, so J would have to bring Pho too, but J must be unique) and squeezed B to {3, 6} (B must beat A, who brings at least 2). So F = 1 gives zero solutions. For F = 3 the propagation forces J = 4 and leaves 5 complete solutions; F = 5 forces J = 2 and leaves 3. LCV wants the value that keeps the most options alive, so **F = 3**. The recitation counts *complete solutions*; the usual textbook LCV counts the *values left in the neighbors' domains* (here 7 versus 6). Both point to F = 3, and on an exam you should use whichever count the question asks for.
+
+**The airport.** Five planes, A to E, four time slots, two runways. B lost an engine and must land in slot 1; D can't arrive before slot 3; A has fuel until slot 2; D lands before C takes off; no two planes share a runway in the same slot. If you leave the runway as part of the value, each domain is a pair (runway, slot) and the rules read $B[1]=1$, $D[1]\ge 3$, $A[1]\le 2$, $D[1]<C[1]$, AllDiff(A, B, C, D, E). The square brackets pick out the slot, because the value is a tuple. Then the recitation adds: A, B, C use only the international runway, D and E only the domestic one. Now the runway is fixed by the *identity* of the plane, the value is just the slot, and "no sharing" becomes ≠ edges only among planes on the same runway.
+
+```python
+runway = {'A': 'intl', 'B': 'intl', 'C': 'intl', 'D': 'dom', 'E': 'dom'}
+air_unary = {'B': lambda t: t == 1, 'D': lambda t: t >= 3, 'A': lambda t: t <= 2}
+air_binary = [('D', 'C', lambda d, c: d < c)]                # D lands before C leaves
+air_binary += [(X, Y, lambda x, y: x != y) for X, Y in combinations('ABCDE', 2)
+               if runway[X] == runway[Y]]                     # same runway: different slots
+air = make_csp('ABCDE', [1, 2, 3, 4], air_unary, air_binary)
+print('(b) edges:', sorted(''.join(sorted((X, Y))) for X, Y, _ in air_binary))
+print('(c) after unary:', air.domains)
+doms = {v: list(x) for v, x in air.domains.items()}
+ac3(air, doms)
+print('    after AC-3: ', doms)
+
+def fc_mrv_trace(csp):
+    """Forward checking + MRV, ties broken alphabetically, values tried low to high.
+    Records every (variable, value) attempt, including the ones undone later."""
+    tried = []
+    def rec(assignment, domains):
+        if len(assignment) == len(csp.variables):
+            return dict(assignment)
+        var = min((v for v in csp.variables if v not in assignment), key=lambda v: (len(domains[v]), v))
+        for val in sorted(domains[var]):
+            tried.append((var, val))
+            assignment[var] = val
+            nd = {v: list(x) for v, x in domains.items()}
+            nd[var] = [val]
+            if forward_check(csp, var, val, assignment, nd):
+                result = rec(assignment, nd)
+                if result:
+                    return result
+            del assignment[var]
+        return None
+    return rec({}, {v: list(x) for v, x in csp.domains.items()}), tried
+
+sol, tried = fc_mrv_trace(air)
+print('(d) attempts:', tried)
+print('    solution:', sol)
+
+for n in (10, 20, 40):                       # (e) a tree of n planes, n slots each: work ~ n * n^2
+    chain = CSP(range(n), {i: list(range(n)) for i in range(n)},
+                {i: [j for j in (i - 1, i + 1) if 0 <= j < n] for i in range(n)},
+                lambda X, x, Y, y: x != y)
+    print(f'(e) n={n:2d}: tree-solver constraint checks = {tree_solve(chain)[1]}')
+```
+
+```text
+(b) edges: ['AB', 'AC', 'BC', 'CD', 'DE']
+(c) after unary: {'A': [1, 2], 'B': [1], 'C': [1, 2, 3, 4], 'D': [3, 4], 'E': [1, 2, 3, 4]}
+    after AC-3:  {'A': [2], 'B': [1], 'C': [4], 'D': [3], 'E': [1, 2, 4]}
+(d) attempts: [('B', 1), ('A', 2), ('C', 3), ('C', 4), ('D', 3), ('E', 1)]
+    solution: {'B': 1, 'A': 2, 'C': 4, 'D': 3, 'E': 1}
+(e) n=10: tree-solver constraint checks = 900
+(e) n=20: tree-solver constraint checks = 7600
+(e) n=40: tree-solver constraint checks = 62400
+```
+
+### What just happened
+
+The constraint graph has five edges: the triangle A–B–C (they share the international runway), D–E (domestic), and C–D from "D before C". The unary rules give A = {1, 2}, B = {1}, D = {3, 4}. Then AC-3 squeezes hard: B = 1 removes 1 from A, A = 2 removes 1 and 2 from C, C must exceed D ≥ 3 so C = {4}, which forces D = {3}, which removes 3 from E. Arc consistency alone almost solved the puzzle; only E still has a choice.
+
+Part (d) uses the cheaper forward checking instead, and the trace matches the recitation's line by line: B = 1 (only one value), A = 2 (only one value left), then C and D tie with two values each and the alphabet picks C. Try C = 3. Forward checking prunes D's domain against "D < 3", D = {3, 4} becomes empty, so undo. C = 4 works, D = 3 is forced, and E takes its lowest remaining value, 1. Notice what arc consistency would have known in advance (C = 3 is hopeless) and forward checking had to discover by trying. Also notice I broke MRV ties *alphabetically*, as the question says, not with the degree heuristic; the degree heuristic would have picked D here (two unassigned neighbors against C's one). Read the tie-break rule in the question before you start.
+
+Part (e) asks for the running time of "arc consistency, then assign in topological order" on a tree-structured CSP with $n$ planes. That's the tree algorithm, $O(nd^2)$. The trick is that the domain is the set of time slots, and with $n$ planes and one runway you need about $n$ slots, so $d = O(n)$ and the total is $O(n\cdot n^2)=O(n^3)$. The experiment agrees: doubling $n$ multiplies the checks by about 8.
+
+<div class="algo" markdown="1">
+**Algorithm card — Answering a CSP word problem**
+
+1. Variables = the things that get a value (people, planes); domains = the choices; write each rule as unary, binary, or higher-order (Alldiff = a clique of ≠ edges).
+2. Implicit constraint → explicit: list the allowed tuples.
+3. Edges in the constraint graph = *pairs* of variables sharing at least one constraint (merge duplicate rules on the same pair).
+4. Apply unary rules first (node consistency), then MRV with the stated tie-break.
+5. LCV for a variable: for each value, assign it, propagate (AC-3), and count what survives: remaining neighbor values (textbook) or complete solutions (if asked). Pick the largest.
+6. Tree-structured CSP: $O(nd^2)$; if $d$ grows with $n$ (time slots), substitute it in, e.g. $d=n \Rightarrow O(n^3)$.
+</div>
+
+<div class="trap" markdown="1">
+**Watch out (exam traps)**
+
+- "J and T are unique" is not one constraint, it is a set of binary ≠ constraints, one per other person.
+- Rules that land on an already-connected pair don't add edges. Count pairs, not rules.
+- When values are tuples (runway, slot), write $B[1] = 1$, not $B = 1$: you are constraining one component.
+- Encoding information into the variable itself (A, B, C are international planes) can turn a big tuple domain into a small one and delete edges.
+- The recitation's tiny AC-3 example: $X_1\in\{1,\dots,5\}$, $X_2\in\{1,2\}$, $X_1+X_2=4$. Revising $X_1\to X_2$ deletes 1, 4, 5; revising $X_2\to X_1$ deletes nothing. Each direction of an arc is a separate check.
+</div>
+
 ## The whole chapter on one napkin
 
 - A CSP is variables + domains + constraints (unary, binary, higher-order). A solution is a complete, consistent assignment.
@@ -573,3 +750,4 @@ with $T$ decreasing over time. With a slow enough schedule it finds a global opt
 - **MRV** (+ degree) for variables: fail first. **LCV** for values: fail last.
 - **Tree CSPs** are $O(nd^2)$: backward REVISE leaves→root, then assign root→leaves with no backtracking. **Cutset conditioning** turns near-trees into trees: $O(d^c(n-c)d^2)$.
 - **Min-conflicts**, hill climbing with restarts, and simulated annealing work on complete assignments, are often very fast, and can't prove unsolvability.
+- Word problems: count edges by *pairs* of variables; apply unary rules first; follow the stated tie-break; for LCV, assign, propagate, and count survivors. If the domain grows with $n$ (time slots), a tree CSP's $O(nd^2)$ becomes $O(n^3)$.

@@ -195,3 +195,50 @@ for k in ks:
 best_k = max(results, key=lambda r: (r[2], r[1]))[0]   # best held-out; tie-break on train
 lp, prior_ = learn_distributions([spam_train, ham_train], best_k)
 print(f"\nchosen k = {best_k}.  FINAL test accuracy (looked at once) = {accuracy(TEST, lp, prior_):.3f}")
+
+
+# ---- block 10 ----
+from fractions import Fraction as Fr
+
+# Recitation 11: (X1 angle, X2 velocity, X3 distance) -> outcome
+SHOTS = [(("+", "+", "+"), "success"), (("+", "+", "+"), "success"),
+         (("+", "-", "+"), "success"), (("+", "+", "-"), "success"),
+         (("+", "+", "+"), "fail"),    (("+", "-", "-"), "fail")]
+
+def nb_tables(data, k=0, values=("+", "-")):
+    """Exact (Fraction) Naive Bayes tables with Laplace-k smoothing on the features (prior unsmoothed)."""
+    labels = sorted({y for _, y in data})
+    prior = {y: Fr(sum(1 for _, t in data if t == y), len(data)) for y in labels}
+    cond = {}                                   # cond[y][i][v] = P(X_i = v | Y = y)
+    for y in labels:
+        rows = [x for x, t in data if t == y]
+        cond[y] = [{v: Fr(sum(1 for x in rows if x[i] == v) + k, len(rows) + k * len(values))
+                    for v in values} for i in range(len(rows[0]))]
+    return prior, cond
+
+def nb_posterior(prior, cond, x):
+    joint = {y: prior[y] * math.prod(cond[y][i][v] for i, v in enumerate(x)) for y in prior}
+    total = sum(joint.values())
+    return joint, ({y: joint[y] / total for y in joint} if total > 0 else None)
+
+prior, cond = nb_tables(SHOTS)
+print("(a) P(success) =", prior["success"], "  P(fail) =", prior["fail"],
+      "  P(X1=+|success) =", cond["success"][0]["+"], "  P(X1=+|fail) =", cond["fail"][0]["+"])
+for x in [("+", "+", "+"), ("-", "+", "+")]:
+    joint, post = nb_posterior(prior, cond, x)
+    print(f"x = {x}  joints: success {joint['success']}, fail {joint['fail']}  ->  posterior:",
+          {y: f"{p} = {float(p):.4f}" for y, p in post.items()} if post else "UNDEFINED (0/0)")
+
+prior1, cond1 = nb_tables(SHOTS, k=1)
+print("\n(d) k=1:  P(X1=-|success) =", cond1["success"][0]["-"], "  P(X1=-|fail) =", cond1["fail"][0]["-"])
+joint, post = nb_posterior(prior1, cond1, ("-", "+", "+"))
+print("    x = (-,+,+) joints:", {y: str(j) for y, j in joint.items()},
+      " P(success | x) =", post["success"], f"= {float(post['success']):.4f}")
+
+
+# ---- block 11 ----
+scores = {y: Fr(1, 32) * Fr(y, 46) * (1 - Fr(y, 62)) for y in range(1, 33)}   # P(y) P(x1=1|y) P(x2=0|y)
+best_y = max(scores, key=scores.get)
+print("argmax y =", best_y, "  score:", scores[best_y],
+      "  neighbours:", {y: str(scores[y]) for y in (30, 32)})
+print("the four options:", {y: f"{float(scores[y]):.5f}" for y in (16, 26, 31, 32)})

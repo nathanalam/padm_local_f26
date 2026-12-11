@@ -324,3 +324,259 @@ print(f"  P(+b)          = {p_plus_b({}):.4f}")
 print(f"  P(+b | +e)     = {p_plus_b({'E': '+e'}):.4f}   (B, E independent: no change)")
 print(f"  P(+b | +a)     = {p_plus_b({'A': '+a'}):.4f}")
 print(f"  P(+b | +a, +e) = {p_plus_b({'A': '+a', 'E': '+e'}):.4f}   (earthquake explains the alarm)")
+
+
+# ---- block 11 ----
+# Recitation 8, problem 4: one joint table over three binary variables.
+VARS_ABC = ("A", "B", "C")
+P_ABC = {("a1", "b1", "c1"): 0.18, ("a1", "b1", "c0"): 0.02,
+         ("a1", "b0", "c1"): 0.12, ("a1", "b0", "c0"): 0.08,
+         ("a0", "b1", "c1"): 0.09, ("a0", "b1", "c0"): 0.21,
+         ("a0", "b0", "c1"): 0.03, ("a0", "b0", "c0"): 0.27}
+
+def prob(joint, vars_, **fixed):
+    """P(fixed values): add up every row that agrees with them (sums out the rest)."""
+    return sum(p for o, p in joint.items()
+               if all(o[vars_.index(v)] == val for v, val in fixed.items()))
+
+P = lambda **kw: prob(P_ABC, VARS_ABC, **kw)
+# (a) normalization trick: select the b0 rows, normalize, read off (a1, b0, c1).
+print("(a) select+normalize :", round(condition(P_ABC, VARS_ABC, {"B": "b0"})[("a1", "b0", "c1")], 4))
+# (b) product rule: P(a1, c1 | b0) = P(a1, b0, c1) / P(b0).
+print("(b) product rule     :", round(P(A="a1", B="b0", C="c1") / P(B="b0"), 4))
+# (c) the marginal P(A, C): sum B out.
+print("(c) P(A,C)           :", {(a, c): round(P(A=a, C=c), 2) for a in ("a1", "a0") for c in ("c1", "c0")})
+# (d) Bayes' rule with P(b0 | a1, c1) (the recitation gives it as 0.4; we check that too).
+p_b0_given_a1c1 = P(A="a1", B="b0", C="c1") / P(A="a1", C="c1")
+print("(d) Bayes' rule      :", round(p_b0_given_a1c1 * P(A="a1", C="c1") / P(B="b0"), 4),
+      f"  using P(b0|a1,c1) = {p_b0_given_a1c1:.2f}")
+# (e) chain rule P(A)P(B|A)P(C|A,B), simplified by an ASSUMED independence.
+p_c1_a1b1 = P(A="a1", B="b1", C="c1") / P(A="a1", B="b1")          # 0.9
+print("(e-i)  assume A _|_ B     : P(a1)P(b1)P(c1|a1,b1) =",
+      round(P(A="a1") * P(B="b1") * p_c1_a1b1, 4), "  table says", P(A="a1", B="b1", C="c1"))
+p_b1_a1, p_c1_a1 = P(A="a1", B="b1") / P(A="a1"), P(A="a1", C="c1") / P(A="a1")
+print("(e-ii) assume B _|_ C | A : P(a1)P(b1|a1)P(c1|a1) =",
+      round(P(A="a1") * p_b1_a1 * p_c1_a1, 4), "  table says", P(A="a1", B="b1", C="c1"))
+# (f) A _|_ B ?  Need P(a,b) = P(a)P(b) for ALL four pairs.
+ok_f = all(abs(P(A=a, B=b) - P(A=a) * P(B=b)) < 1e-12 for a in ("a1", "a0") for b in ("b1", "b0"))
+print("(f) A _|_ B      :", ok_f)
+# (g) B _|_ C | A ?  Need P(b,c|a) = P(b|a)P(c|a) for ALL eight triples.
+bad = [(a, b, c) for a in ("a1", "a0") for b in ("b1", "b0") for c in ("c1", "c0")
+       if abs(P(A=a, B=b, C=c) / P(A=a) - P(A=a, B=b) / P(A=a) * P(A=a, C=c) / P(A=a)) > 1e-12]
+print("(g) B _|_ C | A  :", not bad, "  first counterexample:", bad[0])
+
+
+# ---- block 12 ----
+# Recitation 8, problem 7.  P(A), P(G | A) with one missing entry x.
+P_act = {"sleep": 0.3, "study": 0.4, "party": 0.3}
+P_pass_given_act = {"sleep": 0.3, "study": 0.9, "party": 0.2}
+x_fail = 1 - P_pass_given_act["study"]                     # (a) each conditional row sums to 1
+print(f"(a) x = P(fail | study) = {x_fail:.1f}")
+print(f"(c) P(pass, study) = P(study) P(pass|study) = {P_act['study'] * 0.9:.2f}")
+
+def is_chain_rule(terms, all_vars):
+    """terms: list of (variable, conditioning set). A valid chain-rule expansion
+    introduces each variable exactly once, conditioned on exactly those introduced before."""
+    seen = []
+    for var, given in terms:
+        if var in seen or set(given) != set(seen):
+            return False
+        seen.append(var)
+    return sorted(seen) == sorted(all_vars)
+
+options = {"P(A)P(V|A)P(G|A,V)": [("A", ""), ("V", "A"), ("G", "AV")],
+           "P(V)P(A|V)P(G|V,A)": [("V", ""), ("A", "V"), ("G", "VA")],
+           "P(G)P(G|A)P(G|A,V)": [("G", ""), ("G", "A"), ("G", "AV")],
+           "P(G)P(A|V)P(G|A,V)": [("G", ""), ("A", "V"), ("G", "AV")],
+           "P(G)P(A|G)P(V|G,A)": [("G", ""), ("A", "G"), ("V", "GA")]}
+for name, terms in options.items():
+    print(f"(e) {name:<20} valid chain rule? {is_chain_rule(terms, 'AVG')}")
+
+# (g) Bayes' rule with the GIVEN P(fail) = 0.35 ... and with the P(fail) the tables imply.
+p_fail_implied = sum(P_act[a] * (1 - P_pass_given_act[a]) for a in P_act)
+print(f"(g) P(sleep | fail) = 0.3*0.7/0.35 = {0.3 * 0.7 / 0.35:.2f}"
+      f"   (tables imply P(fail) = {p_fail_implied:.2f}, giving {0.3 * 0.7 / p_fail_implied:.3f})")
+
+
+# ---- block 13 ----
+# Recitation 8, problem 6: G -> A -> S <- B, with the recitation's CPTs.
+DISEASE = [cpt("G", [], {(): 0.1}),
+           cpt("A", ["G"], {("+g",): 1.0, ("-g",): 0.1}),
+           cpt("B", [], {(): 0.4}),
+           cpt("S", ["A", "B"], {("+a", "+b"): 1.0, ("+a", "-b"): 0.9,
+                                 ("-a", "+b"): 0.8, ("-a", "-b"): 0.1})]
+
+def ask(net, query, evidence):
+    """P(+query | evidence) by variable elimination over all the other variables."""
+    names = [f.vars[-1] for f in net]              # cpt() puts the child last
+    hidden = [v for v in names if v != query and v not in evidence]
+    res, _ = variable_elimination(net, query, evidence, hidden)
+    return res.table[("+" + query.lower(),)]
+
+world = {"G": "+g", "A": "+a", "B": "+b", "S": "+s"}
+p_world = 1.0
+for f in DISEASE:
+    p_world *= f.table[tuple(world[v] for v in f.vars)]
+print(f"(a) P(+g,+a,+b,+s) = {p_world:.4f}")
+print(f"(b) P(+a)          = {ask(DISEASE, 'A', {}):.4f}")
+print(f"(c) P(+a | +b)     = {ask(DISEASE, 'A', {'B': '+b'}):.4f}")
+print(f"(d) P(+a | +s, +b) = {ask(DISEASE, 'A', {'S': '+s', 'B': '+b'}):.4f}")
+print(f"(e) P(+g | +a)     = {ask(DISEASE, 'G', {'A': '+a'}):.4f}")
+print(f"(f) P(+g | +b)     = {ask(DISEASE, 'G', {'B': '+b'}):.4f}")
+print(f"    P(+g | +b, +s) = {ask(DISEASE, 'G', {'B': '+b', 'S': '+s'}):.4f}   (S observed: the v-structure opens)")
+
+
+# ---- block 14 ----
+R9_EDGES = [("A", "B"), ("A", "C"), ("B", "D"), ("D", "F"), ("E", "F"), ("D", "G")]
+g9 = make_graph(R9_EDGES)
+par9 = g9[1]
+print("(a) joint =", " ".join(f"P({v}|{','.join(sorted(par9[v]))})" if par9[v] else f"P({v})"
+                            for v in "ABCDEFG"))
+for v in "ADF":                        # (b) each variable has 4 values
+    k = len(par9[v])
+    print(f"(b) CPT at {v}: {k} parent(s) -> 4^{k + 1} = {4 ** (k + 1)} entries")
+print("(c) guaranteed?")
+for a, b, ev in [("B", "C", []), ("A", "F", []), ("D", "E", ["F"]), ("E", "A", ["D"]),
+                 ("F", "G", ["D"]), ("B", "F", ["D"]), ("C", "G", []), ("D", "E", [])]:
+    check(g9, a, b, ev)
+
+
+# ---- block 15 ----
+from itertools import combinations
+
+CHAIN9 = [cpt("A", [], {(): 0.8}), cpt("B", ["A"], {("+a",): 0.9, ("-a",): 0.6}),
+          cpt("C", ["B"], {("+b",): 0.8, ("-b",): 0.8}),
+          cpt("D", ["C"], {("+c",): 0.25, ("-c",): 0.5})]
+joint9 = CHAIN9[0]
+for f in CHAIN9[1:]:
+    joint9 = joint9.join(f)
+
+def independent_in_numbers(joint, u, v):
+    """Does P(u, v) = P(u) P(v) hold in every cell of this specific joint?"""
+    puv = joint
+    for w in joint.vars:
+        if w not in (u, v):
+            puv = puv.sum_out(w)
+    pu, pv = puv.sum_out(v), puv.sum_out(u)
+    iu, iv = puv.vars.index(u), puv.vars.index(v)
+    return all(abs(p - pu.table[(a[iu],)] * pv.table[(a[iv],)]) < 1e-12
+               for a, p in puv.table.items())
+
+chain_g = make_graph([("A", "B"), ("B", "C"), ("C", "D")])
+for u, v in combinations("ABCD", 2):
+    print(f"{u},{v}: graph guarantees independence? {d_separated(chain_g, u, v)[0]!s:<5}"
+          f"   numbers independent? {independent_in_numbers(joint9, u, v)}")
+
+
+# ---- block 16 ----
+from math import prod
+
+def is_dag(nodes, edges):
+    """Kahn's algorithm: repeatedly peel off nodes with no incoming edges."""
+    indeg = {n: 0 for n in nodes}
+    for u, v in edges:
+        indeg[v] += 1
+    ready, peeled = [n for n in nodes if indeg[n] == 0], 0
+    while ready:
+        n = ready.pop()
+        peeled += 1
+        for u, v in edges:
+            if u == n:
+                indeg[v] -= 1
+                if indeg[v] == 0:
+                    ready.append(v)
+    return peeled == len(nodes)              # leftovers means a cycle
+
+NEEDED = {("A", "I"), ("W", "I"), ("I", "D")}
+CANDIDATES = {"(i)":   [("A", "I"), ("W", "I"), ("I", "D")],
+              "(ii)":  [("W", "A"), ("A", "I"), ("W", "I"), ("I", "D")],
+              "(iii)": [("D", "A"), ("A", "I"), ("W", "I"), ("I", "D")],
+              "(iv)":  [("W", "I"), ("I", "D")]}
+for name, edges in CANDIDATES.items():
+    print(f"(a) net {name:<5} acyclic={is_dag('AWID', edges)!s:<5} "
+          f"has every stated influence={NEEDED <= set(edges)}")
+
+def cpt_size(dom, child, parents):
+    return dom[child] * prod(dom[p] for p in parents)
+
+dom = dict.fromkeys("AWIECD", 3)
+PLANE = {"A": [], "W": [], "I": ["A", "W"], "E": ["I"], "C": ["I"], "D": ["C", "E"]}
+print("(b) entries in P(I | A, W):", cpt_size(dom, "I", PLANE["I"]))
+before = sum(cpt_size(dom, v, PLANE[v]) for v in "ECD")
+dom["EC"] = dom["E"] * dom["C"]                      # merged variable: 9 values
+after = cpt_size(dom, "EC", ["I"]) + cpt_size(dom, "D", ["EC"])
+print(f"(d) P(E|I)+P(C|I)+P(D|C,E) = {before};  P(EC|I)+P(D|EC) = {after};  change {after - before:+d}")
+g_plane = make_graph([(u, c) for c, ps in PLANE.items() for u in ps])
+for a, b, ev in [("E", "C", []), ("W", "D", ["I"]), ("A", "W", ["D"]), ("A", "C", ["E"])]:
+    check(g_plane, a, b, ev)
+
+
+# ---- block 17 ----
+g_pac = make_graph([("C", "B"), ("C", "D"), ("B", "A"), ("D", "E"),
+                    ("A", "G"), ("E", "G"), ("G", "F")])
+print("Pac Net:")
+check(g_pac, "C", "F", ["A", "E"]); check(g_pac, "B", "D", ["F"]); check(g_pac, "B", "D", [])
+pac_par = g_pac[1]
+print("  CPT entries (sum of entries):",
+      ", ".join(f"{v} {2 ** (len(pac_par[v]) + 1)} ({2 ** len(pac_par[v])})" for v in "ABCDEFG"))
+print("X -> A -> B <- C <- Y,  B -> D,  A -> E:")
+g_xy = make_graph([("X", "A"), ("A", "B"), ("C", "B"), ("Y", "C"), ("B", "D"), ("A", "E")])
+for ev in [[], ["A"], ["B"], ["C"], ["D"], ["E"], ["B", "A"], ["D", "C"]]:
+    check(g_xy, "X", "Y", ev)
+
+
+# ---- block 18 ----
+from itertools import permutations
+
+R10 = [cpt("A", [], {(): 0.25}),
+       cpt("B", ["A"], {("+a",): 0.5, ("-a",): 0.25}),
+       cpt("C", ["A"], {("+a",): 0.2, ("-a",): 0.6}),
+       cpt("D", ["B"], {("+b",): 0.6, ("-b",): 0.8}),
+       cpt("E", ["B"], {("+b",): 0.25, ("-b",): 0.1})]
+print(f"(a) P(+b|+a) = 0.5,  P(+a,+b) = {0.25 * 0.5}, "
+      f" P(+a|+b) = {ask(R10, 'A', {'B': '+b'}):.4f}")
+print("(b) P(E | +c), eliminating B first:")
+res, _ = variable_elimination(R10, "E", {"C": "+c"}, ["B", "D", "A"], verbose=True)
+print("    P(+e | +c) =", round(res.table[("+e",)], 4))
+print("(b-v) P(A | -c): largest new factor for every elimination order")
+for order in permutations("BDE"):
+    _, largest = variable_elimination(R10, "A", {"C": "-c"}, list(order))
+    print(f"    order {''.join(order)}: {largest} variable(s) -> {2 ** largest} entries")
+
+
+# ---- block 19 ----
+def ve_scopes(factors, order, show=True):
+    """Simulate VE on scopes. factors: list of (free vars, evidence vars absorbed).
+    Returns the largest number of entries in any factor created (binary variables)."""
+    fs = [(frozenset(f), frozenset(e)) for f, e in factors]
+    largest = 0
+    for h in order:
+        used = [f for f in fs if h in f[0]]
+        new = (frozenset().union(*(f[0] for f in used)) - {h},
+               frozenset().union(*(f[1] for f in used)))
+        fs = [f for f in fs if h not in f[0]] + [new]
+        largest = max(largest, 2 ** len(new[0]))
+        if show:
+            name = lambda f: ("f(" + ",".join(sorted(f[0])) + ")"
+                              + (" [uses evidence " + ",".join(sorted(f[1])) + "]" if f[1] else ""))
+            print(f"  eliminate {h}: join {', '.join(name(f) for f in used)}  ->  {name(new)}")
+    return largest
+
+# Recitation 10, problem 4: B -> A <- D, A -> C, C -> E, B -> E.  Query P(B | +e).
+P4 = [("ABD", ""), ("B", ""), ("CA", ""), ("D", ""), ("BC", "E")]
+print("Pacman's order A, D, C:")
+base = ve_scopes(P4, "ADC")
+for order in ["ACD", "CAD", "CDA", "DAC", "DCA"]:
+    size = ve_scopes(P4, order, show=False)
+    print(f"  order {order}: largest factor {size} entries" + ("  (better)" if size < base else ""))
+g_p4 = make_graph([("B", "A"), ("D", "A"), ("A", "C"), ("C", "E"), ("B", "E")])
+check(g_p4, "D", "E", ["C"])
+
+
+# ---- block 20 ----
+PONG = [("", "W"), ("", "T"), ("M", "W"), ("V", "WT"), ("L", "T"), ("R", ""), ("CRMV", "")]
+print("P(C | +w, -t), order L, M, R, V:")
+ve_scopes(PONG, "LMRV")
+g_pong = make_graph([("W", "M"), ("W", "V"), ("T", "V"), ("T", "L"),
+                     ("M", "C"), ("V", "C"), ("R", "C")])
+check(g_pong, "L", "C", ["W", "T"])

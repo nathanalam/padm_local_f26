@@ -154,3 +154,101 @@ for epoch in range(20):
 pred = (sigmoid(X_test @ w) > 0.5).astype(int)
 print("learned w (x1, x2, bias):", np.round(w, 3))
 print(f"train loss = {train_loss(w):.4f},  test accuracy = {np.mean(pred == y_test):.2f}")
+
+
+# ---- block 9 ----
+def bowl(p):
+    """A concave 'hill' with its top (value 0) at the origin; contours are ellipses, wider in x."""
+    return -(0.5 * p[0] ** 2 + 2.0 * p[1] ** 2)
+
+def bowl_grad(p):
+    return np.array([-p[0], -4.0 * p[1]])
+
+for alpha, tag in [(0.05, "small"), (0.4, "medium"), (0.55, "too big")]:
+    p = np.array([4.0, 2.0])
+    values, ys = [bowl(p)], [p[1]]
+    for step in range(20):
+        p = p + alpha * bowl_grad(p)                 # gradient ASCENT: step along +gradient
+        values.append(bowl(p)); ys.append(p[1])
+    flips = sum(np.sign(a) != np.sign(b) for a, b in zip(ys, ys[1:]))
+    print(f"alpha={alpha:<5}({tag:7s}) f: " + " ".join(f"{values[i]:7.2f}" for i in (0, 1, 2, 5, 10, 20))
+          + f"   y changed sign {flips:2d} times")
+
+# A path that walks AROUND a contour (like figure B). Compare its direction with the gradient.
+for t in np.linspace(0.3, 2.8, 4):
+    p = np.array([4 * np.cos(t), 2 * np.sin(t)])          # a point on the contour f = -8
+    tangent = np.array([-4 * np.sin(t), 2 * np.cos(t)])   # direction of travel along the contour
+    g = bowl_grad(p)
+    print(f"contour point ({p[0]:5.2f}, {p[1]:5.2f}): f = {bowl(p):.1f}, "
+          f"cos(travel direction, gradient) = {abs(np.dot(tangent, g)) / (np.linalg.norm(tangent) * np.linalg.norm(g)):.2f}")
+
+
+# ---- block 10 ----
+def bumpy(x):
+    """Many local maxima: a wiggle on top of a broad hump. Global max near x = 2.62."""
+    return np.sin(3 * x) + 0.3 * x - 0.05 * x ** 2
+
+def bumpy_grad(x):
+    return 3 * np.cos(3 * x) + 0.3 - 0.1 * x
+
+def climb(x, alpha=0.02, steps=500):
+    for _ in range(steps):
+        x = x + alpha * bumpy_grad(x)
+    return x
+
+rng_b = np.random.default_rng(0)
+x_basic = climb(-4.0)
+print(f"basic ascent from x=-4       : x = {x_basic:6.3f}, f = {bumpy(x_basic):.3f}")
+
+x_best = x_basic                                       # perturb-and-restart, K = 20
+for _ in range(20):
+    x_try = climb(x_best + rng_b.normal(0, 1.5))
+    if bumpy(x_try) > bumpy(x_best):
+        x_best = x_try
+print(f"perturb + re-climb, K=20     : x = {x_best:6.3f}, f = {bumpy(x_best):.3f}")
+
+ends = [climb(x0) for x0 in rng_b.uniform(-5, 5, size=20)]   # N = 20 independent starts
+x_multi = max(ends, key=bumpy)
+print(f"20 random starts, keep best  : x = {x_multi:6.3f}, f = {bumpy(x_multi):.3f}")
+
+x = -4.0                                               # random sign on the step: a random walk
+for _ in range(500):
+    x = x + rng_b.choice([-1, 1]) * 0.02 * bumpy_grad(x)
+print(f"random-sign learning rate    : x = {x:6.3f}, f = {bumpy(x):.3f}")
+
+x = -4.0                                               # learning rate grows every step
+for t in range(500):
+    x = x + 0.02 * (1 + t) * bumpy_grad(x)
+print(f"linearly growing learning rate: x = {x:6.3f}, f = {bumpy(x):.3f}")
+
+
+# ---- block 11 ----
+rng_c = np.random.default_rng(1)
+x1 = rng_c.uniform(0, 4, size=30)
+y_reg = 1.5 + 0.8 * x1 + 0.3 * rng_c.standard_normal(30)          # true c = 1.5, b = 0.8
+
+def sq_loss(c, b):
+    return 0.5 * np.sum((c + b * x1 - y_reg) ** 2)
+
+c, b = 0.0, 0.0
+dL_db = np.sum((c + b * x1 - y_reg) * x1)                       # the recitation's formula
+h = 1e-6
+print(f"dLoss/db at (0,0): formula {dL_db:.4f}   finite difference "
+      f"{(sq_loss(c, b + h) - sq_loss(c, b - h)) / (2 * h):.4f}")
+alpha_r = 0.002
+for it in range(5000):
+    r = c + b * x1 - y_reg                                      # residuals
+    c, b = c - alpha_r * np.sum(r), b - alpha_r * np.sum(r * x1)   # DESCENT: minus the gradient
+b_ls, c_ls = np.polyfit(x1, y_reg, 1)                          # closed-form least squares
+print(f"gradient descent: c = {c:.4f}, b = {b:.4f}    least squares: c = {c_ls:.4f}, b = {b_ls:.4f}")
+
+
+# ---- block 12 ----
+X_rec = np.array([[1, 0, 0, 1], [0, 1, 0, 1], [1, 1, 0, 1], [0, 0, 0, 1]], dtype=float)  # x1,x2,x3,bias
+y_rec = np.array([1, 1, 0, 0])
+w_rec = np.zeros(4)
+for epoch in range(5000):
+    w_rec = w_rec - 1.0 * loss_gradient(X_rec, y_rec, sigmoid(X_rec @ w_rec))
+p_rec = sigmoid(X_rec @ w_rec)
+print("weights:", np.round(w_rec, 4), "  P(y=1):", np.round(p_rec, 3),
+      "  correct:", int(np.sum((p_rec > 0.5) == y_rec)), "of 4")

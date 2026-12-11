@@ -827,6 +827,247 @@ Finally play the child with the largest $N$. Cost depends on the number of rollo
 - MCTS is a Monte Carlo (sampling) method: answers improve with more rollouts, and are random for any finite number.
 </div>
 
+## 7.8 Recitation workout: pruning by hand, faulty evaluations, and strange nodes
+
+Recitation 6 is a tour of game trees with a twist in every problem. First a plain alpha-beta question. Then an evaluation function that lies. Then expectimax trees *with* MIN nodes under the chance nodes, where you can prune after all if the leaves are bounded. And finally a made-up node type, the **median** node, which tests whether you understand *why* pruning works rather than memorizing when it does. Let's solve every one in code.
+
+### Alpha-beta on Pacman's tree
+
+Pacman's depth-limited search produced a MAX root with four MIN children: X over leaves A, B, C = 2, 8, 10; Y over D, E = 0, 9; Z over F, G, H = 3, 4, 7; Q over I, J = 1, 6. What are the node values, and which leaves does alpha-beta skip, going left to right?
+
+```python
+PACMAN = [[2, 8, 10], [0, 9], [3, 4, 7], [1, 6]]
+pac_leaves = [x for kid in PACMAN for x in kid]           # A..J, all values distinct
+print('X, Y, Z, Q =', [minimax(kid, False, {'leaves': 0}) for kid in PACMAN],
+      ' root =', minimax(PACMAN, True, {'leaves': 0}))
+pac_stats = {'seen': []}
+alphabeta(PACMAN, True, -math.inf, math.inf, pac_stats)
+print('pruned leaves:', [name for name, v in zip('ABCDEFGHIJ', pac_leaves) if v not in pac_stats['seen']])
+```
+
+```text
+X, Y, Z, Q = [2, 0, 3, 1]  root = 3
+pruned leaves: ['E', 'J']
+```
+
+X is worth 2, so the root is worth at least 2. Y's first leaf is 0: Y is worth at most 0, which is below 2, so E doesn't matter. Z's leaves are 3, 4, 7, all above 2, so nothing is cut and the root's floor rises to 3. Q's first leaf is 1, below 3, so J goes. The pruned set is {E, J}, matching the recitation.
+
+### An evaluation function that sometimes lies
+
+Now Pacman learns his evaluation function is faulty: half the time it reports the intended value $f(x)$, and half the time $f(x)+5$. The recitation asks which of these are true: (i) with a correct evaluation function Pacman computes the true minimax value; (ii) with a correct one he picks the optimal action; (iii) with the faulty one he picks the optimal action; (iv) with the faulty one his root value is within 5 of the true minimax value. The answer is **none of them**. An evaluation function at a depth cutoff is a *guess*, even when it is computed exactly as designed, so nothing about the true minimax value or the optimal move is guaranteed. Statement (iv) is the tempting one: the faulty value is within 5 of $f$, but $f$ itself can be arbitrarily far from the truth.
+
+Next, a small tree evaluated by the faulty function: a MAX root over two MIN nodes, the left with leaves 2 and 8, the right with leaf 0. How do we model "I don't know whether this number is inflated by 5"? With a chance node under each leaf: with probability $1-q$ the value is what we see, and with probability $q$ the truth is 5 less.
+
+```python
+def unsure(x, q, shift=5):
+    """A leaf from the faulty evaluator: true value x (prob 1-q) or x - shift (prob q)."""
+    return ("chance", [(1 - q, x), (q, x - shift)])
+
+seen_tree = ("max", [("min", [2, 8]), ("min", [0])])
+for q in (0.5, 0.2):
+    chance_tree = transform(seen_tree, lambda x: unsure(x, q))      # leaves become chance nodes
+    flat_tree = transform(seen_tree, lambda x: value(unsure(x, q)))  # leaves become expectations
+    print(f"q={q}: new leaf values {sorted(x - s for x in (2, 8, 0) for s in (0, 5))}")
+    print(f"       replace 0, 2, 8 by {[round(value(unsure(x, q)), 2) for x in (0, 2, 8)]}; "
+          f"root {round(value(chance_tree), 2)} vs {round(value(flat_tree), 2)}; "
+          f"best move {best_root_child(chance_tree)} (original tree: {best_root_child(seen_tree)})")
+```
+
+```text
+q=0.5: new leaf values [-5, -3, 0, 2, 3, 8]
+       replace 0, 2, 8 by [-2.5, -0.5, 5.5]; root -0.5 vs -0.5; best move 0 (original tree: 0)
+q=0.2: new leaf values [-5, -3, 0, 2, 3, 8]
+       replace 0, 2, 8 by [-1.0, 1.0, 7.0]; root 1.0 vs 1.0; best move 0 (original tree: 0)
+```
+
+### What just happened
+
+The new tree has six leaves, $\{-5,-3,0,2,3,8\}$: each original value and that value minus 5. Because a chance node sitting directly above two leaves is worth just its average, you don't even need to change the tree's shape: replace each leaf by its expected value. With $q=0.5$ that is $0.5x+0.5(x-5) = x-2.5$, giving $-2.5, -0.5, 5.5$ for 0, 2, 8, exactly the recitation's numbers. The root value is the same either way.
+
+With $q = 0.2$ the same trick works with unequal weights: $0.8x + 0.2(x-5) = x - 1$. So 2 becomes $1.0$. **Here the official solution has a slip.** It writes $0.2\cdot 2 + 0.8\cdot(2-5) = -2$, which puts the 0.8 on the *faulty* branch. The fault happens with probability 0.2, so the reported 2 is accurate with probability 0.8: $0.8\cdot 2 + 0.2\cdot(-3) = 1$. The answer to the yes/no question ("can we still model it?") is yes either way.
+
+One more thing to see in the output: the best move never changed. Subtracting the same constant from every leaf is a positive affine transform ($a=1$, $b=-5q$), and Section 7.5 told us that never changes a decision, for minimax or expectimax.
+
+### Pruning an expectimax tree with bounded leaves
+
+Next tree: a MAX root over two chance nodes M and N. Each chance node goes left with probability 0.8 and right with 0.2, and each of its children is a MIN node over two leaves. Leaves A..H are 5, 3, 9, 10 under M and 5, 0, 8, 5 under N, and all leaves lie in $[0, 10]$. Section 7.4's pruning rule extends to this shape: the chance node passes a window down to each child, "values below this can't matter to my parent", and the MIN child can cut itself short when it falls below the window. Below is a general evaluator that handles MAX, MIN, chance, and (for the next problem) median nodes, does **not** prune on equality, and records every node it touches.
+
+```python
+from fractions import Fraction
+from itertools import product
+
+def leaf(name, v):
+    return ("leaf", name, v)
+
+def bounded_search(node, alpha, beta, lo, hi, seen):
+    """Value of a labeled tree, pruning with alpha/beta AND the leaf bounds [lo, hi].
+    Strict tests: never prune on equality. Appends every visited node's name to `seen`."""
+    kind, name, body = node
+    seen.append(name)
+    if kind == "leaf":
+        return body
+    if kind in ("max", "min"):
+        v = -math.inf if kind == "max" else math.inf
+        for kid in body:
+            x = bounded_search(kid, alpha, beta, lo, hi, seen)
+            if kind == "max":
+                v = max(v, x)
+                if v > beta: return v
+                alpha = max(alpha, v)
+            else:
+                v = min(v, x)
+                if v < alpha: return v
+                beta = min(beta, v)
+        return v
+    if kind == "chance":
+        total, rest = 0, 1                       # rest = probability of children not yet seen
+        for p, kid in body:
+            rest -= p
+            # This child only matters if it can lift the average above alpha or below beta,
+            # even when every unseen sibling is as extreme as possible.
+            a_k = (alpha - total - rest * hi) / p
+            b_k = (beta - total - rest * lo) / p
+            total += p * bounded_search(kid, a_k, b_k, lo, hi, seen)
+            if total + rest * hi < alpha: return total + rest * hi     # can't reach alpha
+            if total + rest * lo > beta: return total + rest * lo      # can't get below beta
+        return total
+    vals, mid = [], len(body) // 2               # "median": the middle child's value
+    for kid in body:
+        vals.append(bounded_search(kid, -math.inf, math.inf, lo, hi, seen))
+        missing = len(body) - len(vals)
+        upper = sorted(vals + [hi] * missing)[mid]   # best case for the unseen children
+        lower = sorted(vals + [lo] * missing)[mid]   # worst case
+        if upper < alpha: return upper
+        if lower > beta: return lower
+    return sorted(vals)[mid]
+
+def exp_tree(leaves, p):
+    """MAX over chance nodes M, N; each has two MIN children over two leaves (named A..H)."""
+    names, kids = iter("ABCDEFGH"), []
+    for c, cname in enumerate("MN"):
+        mins = [("min", f"{cname}{k + 1}", [leaf(next(names), leaves[4 * c + 2 * k + j]) for j in range(2)])
+                for k in range(2)]
+        kids.append(("chance", cname, [(p, mins[0]), (1 - p, mins[1])]))
+    return ("max", "root", kids)
+
+def all_names(node):
+    return [node[1]] + ([] if node[0] == "leaf" else
+                        [n for kid in node[2] for n in all_names(kid[1] if node[0] == "chance" else kid)])
+
+def pruned(tree, lo=0, hi=10):
+    seen = []
+    v = bounded_search(tree, -math.inf, math.inf, lo, hi, seen)
+    return v, [n for n in all_names(tree) if n not in seen]
+
+p8 = Fraction(4, 5)
+t = exp_tree([5, 3, 9, 10, 5, 0, 8, 5], p8)
+print("(a) M =", float(bounded_search(t[2][0], -math.inf, math.inf, 0, 10, [])),
+      " N =", float(bounded_search(t[2][1], -math.inf, math.inf, 0, 10, [])),
+      " root =", float(pruned(t)[0]))
+print("(b) pruned:", pruned(t)[1])
+most = max(len(pruned(exp_tree(ls, p8))[1]) for ls in product((0, 5, 10), repeat=8))
+example = next(ls for ls in product((10, 5, 0), repeat=8) if len(pruned(exp_tree(ls, p8))[1]) == most)
+print("(c) most nodes ever pruned:", most, " e.g. leaves", example, "->", pruned(exp_tree(example, p8))[1])
+for p in [Fraction(1, 5), Fraction(3, 10), Fraction(1, 3), Fraction(7, 20), Fraction(1, 2), Fraction(9, 10)]:
+    v, gone = pruned(exp_tree([5, 3, 9, 10, 1, 0, 8, 5], p))
+    print(f"(d) p={str(p):5s} M={float(3 * p + 9 * (1 - p)):.2f}  N can reach {float(p * 1 + (1 - p) * 10):.2f}"
+          f"  pruned leaves: {[n for n in gone if n in 'ABCDEFGH']}")
+```
+
+```text
+(a) M = 4.2  N = 1.0  root = 4.2
+(b) pruned: ['N2', 'G', 'H']
+(c) most nodes ever pruned: 4  e.g. leaves (10, 10, 10, 10, 5, 10, 10, 10) -> ['F', 'N2', 'G', 'H']
+(d) p=1/5   M=7.80  N can reach 8.20  pruned leaves: ['H']
+(d) p=3/10  M=7.20  N can reach 7.30  pruned leaves: ['G', 'H']
+(d) p=1/3   M=7.00  N can reach 7.00  pruned leaves: ['G', 'H']
+(d) p=7/20  M=6.90  N can reach 6.85  pruned leaves: ['F', 'G', 'H']
+(d) p=1/2   M=6.00  N can reach 5.50  pruned leaves: ['F', 'G', 'H']
+(d) p=9/10  M=3.60  N can reach 1.90  pruned leaves: ['F', 'G', 'H']
+```
+
+### What just happened
+
+Part (a) is plain arithmetic: M's MIN children are 3 and 9, so $M = 0.8\cdot 3+0.2\cdot 9 = 4.2$; N's are 0 and 5, so $N = 0.8\cdot 0 + 0.2\cdot 5 = 1$; the root takes 4.2.
+
+Part (b): once N's left MIN child is known to be 0, N is at most $0.8\cdot 0 + 0.2\cdot 10 = 2$, below 4.2, so N's whole right MIN node and its leaves G and H are skipped. This is the bounded-leaf rule from Section 7.4, one level higher.
+
+Part (c) asks: over *all* leaf values in $[0,10]$, what's the most nodes we could ever skip? The code tried every combination of 0, 5 and 10 for the eight leaves and found 4. Why not more? Everything under M must be seen: before M is known, the root has no $\alpha$ to compare against. Under N, the first leaf E must be seen too. But if M is large and E small, the left MIN node knows it is at most E, so N is at most $0.8E + 0.2\cdot 10$; if that's below M, we skip F, and then the whole right MIN node with G and H. That's F, the MIN node, G and H: four nodes. In the example, M = 10 and E = 5 give a ceiling of $0.8\cdot 5+2 = 6 < 10$. (Notice the window trick in the code: the chance node tells its MIN child "anything below $a_k$ is hopeless", and the MIN child stops right after E.)
+
+Part (d) changes the leaves (E is now 1) and makes the probability $p$ a variable. To prune the three leaves F, G, H we need, right after seeing E = 1, the best case for N to fall *strictly* below M:
+
+$$p\cdot 1 + (1-p)\cdot 10 \;<\; 3p + 9(1-p) \iff 10 - 9p < 9 - 6p \iff p > \tfrac{1}{3}.$$
+
+The table confirms it: at $p = 0.3$ and at exactly $p=1/3$ only G and H are pruned (at $1/3$ the two sides are equal, and we don't prune on equality), and from $p = 0.35$ up all three go. So $1/3 < p < 1$, as the recitation says.
+
+### MedianMax: a node type nobody has seen before
+
+The last problem invents a new node. A **median node** takes the median of its three children. The tree is a MAX root over four median nodes, with leaves (A, B, C) = (10, 5, X), (D, E, F) = (0, 6, 8), (G, H, I) = (5, 0, 9), (J, K, L) = (6, Y, 7), all in $[0, 10]$, X and Y unknown integers. You've never seen a pruning rule for median nodes. Good: you can derive one. After seeing some children, ask what the median could be if the unseen ones were as small as possible ($\text{lower}$) or as large as possible ($\text{upper}$). If $\text{upper} < \alpha$, the MAX parent will never pick this node. With one child seen, the other two can put the median anywhere in $[0,10]$, so you can never prune before the third child. After two children $a \le b$, the median is trapped in $[a, b]$. That's the rule `bounded_search` already implements.
+
+```python
+def median_tree(X, Y):
+    groups = [("A", 10, "B", 5, "C", X), ("D", 0, "E", 6, "F", 8),
+              ("G", 5, "H", 0, "I", 9), ("J", 6, "K", Y, "L", 7)]
+    return ("max", "root", [("median", f"P{k + 1}", [leaf(g[i], g[i + 1]) for i in (0, 2, 4)])
+                            for k, g in enumerate(groups)])
+
+def median_leaves_pruned(X, Y):
+    v, gone = pruned(median_tree(X, Y))
+    return v, [n for n in gone if len(n) == 1]
+
+print("(a) X=1, Y=2: root =", median_leaves_pruned(1, 2)[0])
+runs = {(X, Y): median_leaves_pruned(X, Y) for X in range(11) for Y in range(11)}
+print("(b) possible root values:", sorted({v for v, _ in runs.values()}))
+always = set.intersection(*(set(g) for _, g in runs.values()))
+print("(c) pruned for every X, Y:", sorted(always))
+most = max(len(g) for _, g in runs.values())
+winners = [xy for xy, (_, g) in runs.items() if len(g) == most]
+print(f"(d) most leaves pruned: {most}, namely {sorted(runs[winners[0]][1])}")
+print("    X values that allow it:", sorted({X for X, _ in winners}))
+print("    Y values that allow it:", sorted({Y for _, Y in winners}))
+```
+
+```text
+(a) X=1, Y=2: root = 6
+(b) possible root values: [6, 7, 8, 9, 10]
+(c) pruned for every X, Y: ['I']
+(d) most leaves pruned: 3, namely ['F', 'I', 'L']
+    X values that allow it: [7, 8, 9, 10]
+    Y values that allow it: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+```
+
+### What just happened
+
+Part (a): with X = 1 and Y = 2 the medians are 5, 6, 5, 6, and the root is 6.
+
+Part (b): the second median is always 6 (from 0, 6, 8), so the root is at least 6. The first median is $\mathrm{median}(10, 5, X)$, which is 5 if $X\le 5$ and X itself if $X\ge 6$, so it can push the root to anything from 6 to 10. (The last median is 6 or 7, never more.) Root values: 6 through 10.
+
+Part (c): which leaves are pruned *whatever* X and Y are? Only I. By the time we reach the third median node the root's $\alpha$ is at least 6 (thanks to the second median), and after G = 5 and H = 0 the third median is trapped in $[0, 5]$, strictly below 6. F is not always pruned: if X is small, $\alpha$ is only 5 when we reach D, E, and the trap $[0,6]$ is not below 5. L is not always pruned either, since Y = 10 puts the fourth median in $[6, 10]$.
+
+Part (d): the best we can ever do is three leaves, F, I and L, since nothing in the first median node can go (no $\alpha$ yet) and in every other median node the first two leaves must be seen. Pruning F needs the first median above 6, so X ≥ 7. Pruning L needs $\max(6, Y) < X$, i.e. the trap $[\min(6,Y), \max(6,Y)]$ strictly below the first median. With X = 10, every Y from 0 to 9 works; Y = 10 never does. The code agrees with the recitation (X ∈ {7, 8, 9, 10}, Y ∈ {1, ..., 9}), and adds one detail the answer sheet couldn't show: **Y = 0 works too** (the trap is $[0, 6]$, below any X ≥ 7). The answer sheet's checkboxes simply start at 1.
+
+<div class="algo" markdown="1">
+**Algorithm card — Pruning any node type, from first principles**
+
+1. While evaluating a child of a MAX parent, the parent offers $\alpha$: "I already have this much elsewhere".
+2. After seeing some children of the current node, compute the best and worst value the node could still end up with, filling the unseen children with the extreme leaf values $U$ and $L$.
+3. Prune the remaining children when best $<\alpha$ (strict if the problem says "don't prune on equality"); symmetrically when worst $>\beta$ under a MIN parent.
+
+- MIN node: best $=$ smallest seen so far. Chance node: best $= \sum_{\text{seen}} p_i v_i + (1-q)\,U$. Median of 3: unknown after one child; in $[a,b]$ after children $a\le b$.
+- A leaf that is unreliable with a known probability is a chance node; if it is the bottom of the tree, just replace it by its expected value.
+</div>
+
+<div class="trap" markdown="1">
+**Watch out (exam traps)**
+
+- Pacman's tree: alpha-beta prunes E and J. The first MIN node is always fully explored.
+- Evaluation functions at a depth limit give *no* guarantee about the true minimax value or the optimal action, faulty or not. "The faulty value is within 5 of $f$" says nothing about the truth.
+- Weights matter when you collapse a chance node: if the fault (+5) happens with probability 0.2, the reported 2 is worth $0.8\cdot 2 + 0.2\cdot(-3) = 1$. (The official Recitation 6 solution swaps the weights and gets $-2$.)
+- With bounded leaves, a chance node is at most $\text{(seen part)} + r\cdot U$ after the seen children, where $r$ is the unseen probability. A MIN child whose value is only an upper bound still gives a valid ceiling.
+- "Do not prune on equality" changes answers: at $p=1/3$ in the recitation's tree, the ceiling equals M and F is not pruned.
+- In the recitation's game-tree notes, MCTS can track utility "the normal way" (always from MAX's view; MIN nodes then pick the *lowest* average) or "the flipped way" (each node from the view of the player who moved into it, so every node picks the highest UCB1). Our code in Section 7.7 uses the flipped way; both are fine if used consistently.
+</div>
+
 ## The whole chapter on one napkin
 
 - **Minimax**: MAX takes the max, MIN takes the min, values flow up. $O(b^m)$ time, $O(bm)$ space. It guarantees at least the minimax value against *any* opponent.
@@ -837,3 +1078,4 @@ Finally play the child with the largest $N$. Cost depends on the number of rollo
 - **Lotteries**: $U([p,A;1-p,B])=pU(A)+(1-p)U(B)$; concave utility means risk-averse.
 - **Non-zero-sum**: vector payoffs, each player maximizes its own entry; no ordinary alpha-beta.
 - **MCTS**: selection by UCB1, expansion, random simulation, backpropagation; play the most-visited move. No evaluation function needed, and it converges to minimax.
+- **Pruning any node type**: fill unseen children with the extreme leaf values to get the node's best case; prune when it can't beat $\alpha$. That covers chance nodes with bounded leaves and even made-up median nodes. An unreliable leaf is a chance node, or just its expected value.

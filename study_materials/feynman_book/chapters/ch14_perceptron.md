@@ -480,6 +480,181 @@ $$\text{score}(y) = w_y\cdot f(x), \qquad \text{boundary between } y, y': (w_y -
 - XOR is not linearly separable: no single perceptron can learn it (Chapter 16).
 </div>
 
+## 14.7 Recitation workout: hand updates and feature maps
+
+Two kinds of perceptron questions show up on exams again and again. "Do one update by hand." And "here
+is a picture of some points; which features would let a perceptron separate them?" Recitation 11 has both,
+twice. Let's run them.
+
+The first story: a basketball player labels shots as success (+1) or fail (−1) from two integer features,
+spin and angle offset. Four shots: $(-5, 1)$ is +, $(3,-2)$ is −, $(-2,-1)$ is −, $(4,2)$ is +. No bias
+feature. The weights start at $w_\text{spin} = 1$, $w_\text{angle} = -1$. Then part (g) shows two scatter
+plots of $(x_1, x_2)$ points and asks which feature maps make them perceptron-separable. I read the point
+coordinates off the figures (approximately; only the arrangement matters), and instead of arguing about
+each feature map, I just *run the perceptron* on each one. If a full pass ever makes zero mistakes, that
+feature map separates the data.
+
+```python
+# --- Recitation 11, Wilson's perceptron: features [spin, angle], no bias ---
+shots = np.array([[-5, 1], [3, -2], [-2, -1], [4, 2]])
+labels = np.array([+1, -1, -1, +1])
+w0 = np.array([1, -1])
+print("(e) activation on shot 1:", int(np.dot(w0, shots[0])),
+      "-> predict", predict_binary(w0, shots[0]), " truth", labels[0])
+w1, _ = perceptron_step(w0, shots[0], labels[0])
+print("    weights after the update [w_spin, w_angle] =", w1)
+w_angle_only = np.array([0, 1])
+print("(f) w = [0, 1] predicts", [predict_binary(w_angle_only, f) for f in shots], " truth", labels.tolist())
+
+def perceptron_until_clean(F, y, max_epochs=5000):
+    """Run the binary perceptron from w = 0. Return the epoch of the first mistake-free pass, or None."""
+    w = np.zeros(F.shape[1])
+    for epoch in range(1, max_epochs + 1):
+        mistakes = 0
+        for f, t in zip(F, y):
+            w, m = perceptron_step(w, f, t)
+            mistakes += m
+        if mistakes == 0:
+            return epoch, w
+    return None, w
+
+def feature_report(points, y, names):
+    for name in names:
+        phi = maps[name]
+        F = np.array([phi(x1, x2) for x1, x2 in points], dtype=float)
+        epoch, w = perceptron_until_clean(F, y)
+        verdict = f"separates after {epoch} epochs" if epoch else "still making mistakes after 5000 epochs"
+        print(f"   {name:18s} {verdict}")
+
+maps = {"x1, x2":          lambda a, b: [a, b],
+        "x1, x2, 1":       lambda a, b: [a, b, 1],
+        "x1, x2, x1^2":    lambda a, b: [a, b, a * a],
+        "x1, x2, x1^2, 1": lambda a, b: [a, b, a * a, 1],
+        "x1, x2, x2^2, 1": lambda a, b: [a, b, b * b, 1]}
+# (g) plots, coordinates read off the figures
+plot1 = [(-2.5, 1.5), (-1.4, 1.5), (-1, 0.5), (0, -0.5), (1, 0.5), (1.5, 0.5), (2.3, 0), (-1, -1.5), (0.2, -2.2)]
+y1 = np.array([-1, +1, +1, +1, +1, +1, -1, -1, -1])
+plot2 = [(-2, 2), (-1, 2), (-2, 1), (-1, 1)]
+y2 = np.array([-1, -1, +1, +1])
+print("(g) plot 1 (parabola-shaped classes):")
+feature_report(plot1, y1, ["x1, x2", "x1, x2, 1", "x1, x2, x1^2", "x1, x2, x1^2, 1"])
+print("    plot 2 (two rows of points):")
+feature_report(plot2, y2, ["x1, x2", "x1, x2, 1", "x1, x2, x1^2", "x1, x2, x2^2, 1"])
+```
+
+```text
+(e) activation on shot 1: -6 -> predict -1  truth 1
+    weights after the update [w_spin, w_angle] = [-4  0]
+(f) w = [0, 1] predicts [1, -1, -1, 1]  truth [1, -1, -1, 1]
+(g) plot 1 (parabola-shaped classes):
+   x1, x2             still making mistakes after 5000 epochs
+   x1, x2, 1          still making mistakes after 5000 epochs
+   x1, x2, x1^2       still making mistakes after 5000 epochs
+   x1, x2, x1^2, 1    separates after 4 epochs
+    plot 2 (two rows of points):
+   x1, x2             still making mistakes after 5000 epochs
+   x1, x2, 1          separates after 4 epochs
+   x1, x2, x1^2       separates after 52 epochs
+   x1, x2, x2^2, 1    separates after 2 epochs
+```
+
+### What just happened
+
+**(e)** The activation on the first shot is $1\cdot(-5) + (-1)\cdot 1 = -6$, so we predict −1, but the shot
+succeeded. Mistake on a positive example: *add* the features. $[1,-1] + [-5, 1] = [-4, 0]$. (The official
+solution writes the activation as $1\cdot -5 + -1\cdot -1 = -4$; that plugs in the wrong sign for the angle,
+which is $+1$. The activation is $-6$. It does not matter for the answer, because all the update needs is the
+sign, and both are negative, but don't copy the arithmetic.)
+
+**(f)** Separable? Yes, and you don't need to run anything: every success has a positive angle and every
+failure a negative one. The wall "angle = 0", that is $w = [0, 1]$, gets all four right, as printed.
+
+**(g), plot 1.** The positives form a cap: they sit *above* a U-shaped curve, the negatives below and
+outside it. No straight line works, with or without a bias. A parabola $x_2 = a x_1^2 + c$ does, but notice
+the + at $(0, -0.5)$: the parabola must pass *below the origin*, so $c \ne 0$, and that needs the constant
+feature. Only $\{x_1, x_2, x_1^2, 1\}$ works. You can even see why $\{x_1, x_2, x_1^2\}$ fails by hand: the
++ at $(0,-0.5)$ forces $w_{x_2} < 0$; then the + points at $x_1 = \pm1$ force $w_{x_1^2} - |w_{x_1}| > 0.5|w_{x_2}|$, and
+the − at $(-1, -1.5)$ needs the opposite. (The recitation also lists "$x_1, x_2, Y$": a feature equal to the
+label trivially works, and is cheating.)
+
+**(g), plot 2.** Two − points on the row $x_2 = 2$ and two + points on the row $x_2 = 1$, all at
+$x_1 \in \{-2, -1\}$. The wall $x_2 = 1.5$ separates them, but it does not pass through the origin, so
+$\{x_1, x_2\}$ fails and $\{x_1, x_2, 1\}$ works. $\{x_1, x_2, x_2^2, 1\}$ works too (extra features never
+hurt separability). And here my run disagrees with the official answer key, which says $\{x_1, x_2, x_1^2\}$
+does *not* work. The perceptron found a separator. Here is one by hand: $w = (w_{x_1}, w_{x_2}, w_{x_1^2}) =
+(-3, -1.5, -1)$. The trick is that $-3x_1 - x_1^2$ equals 2 at *both* $x_1 = -2$ and $x_1 = -1$, so on these
+four points the pair of features $x_1, x_1^2$ can fake a constant bias of 2, and then $2 - 1.5x_2$ is
+positive at $x_2 = 1$ and negative at $x_2 = 2$. The key's reasoning ("a parabola in $x_1$ can't separate
+the points") is right about the *shape* but forgets that two features can combine into a constant on a
+finite data set. The lesson for the exam: a feature set works if *some* weight vector works, and any feature
+that is not constant across all points but is constant on the points you have can stand in for a bias.
+
+The second story: elves predict whether a gift is enjoyed (+1) or not (−1) from cost $x_1$ and popularity
+$x_2$. Five samples: $(1,3)$ −, $(1,-1.5)$ −, $(2,2)$ +, $(3,1)$ −, $(4,1)$ +. The first weight is the bias.
+(a) Do any of $[4,1,1]$, $[2,-1,1]$, $[-2,1,-1]$ separate them? (b) Which extra feature $x_3$ would make
+them separable? (c) With $x_3 = x_1 - x_2$ and $w = [1, 2, 2, 0]$, do one update on sample 1.
+(d) With three classes, how big is the multiclass weight matrix?
+
+```python
+# --- Easter Island perceptron: samples (cost, popularity) -> enjoyed? First weight = bias. ---
+gifts = np.array([[1, 3], [1, -1.5], [2, 2], [3, 1], [4, 1]])
+enjoyed = np.array([-1, -1, +1, -1, +1])
+with_bias = np.c_[np.ones(5), gifts]
+for w in ([4, 1, 1], [2, -1, 1], [-2, 1, -1]):
+    right = sum(predict_binary(np.array(w), f) == t for f, t in zip(with_bias, enjoyed))
+    print(f"(a) w = {str(w):12s} classifies {right} of 5 correctly")
+x1, x2 = gifts[:, 0], gifts[:, 1]
+extra = {"|x1| + |x2|":        np.abs(x1) + np.abs(x2),
+         "x1 * x2":            x1 * x2,
+         "(x1 mod 2) * |x2|":  (x1 % 2) * np.abs(x2)}
+for name, x3 in extra.items():
+    epoch, w = perceptron_until_clean(np.c_[with_bias, x3], enjoyed)
+    print(f"(b) add x3 = {name:18s} x3 = {x3.tolist()}  ->",
+          f"separable (clean pass at epoch {epoch})" if epoch else "no clean pass in 5000 epochs")
+w = np.array([1, 2, 2, 0])
+f1 = np.array([1, 1, 3, 1 - 3])                   # [bias, x1, x2, x3 = x1 - x2] for sample 1
+print("(c) activation", int(w @ f1), "-> predict", predict_binary(w, f1), " truth -1;  new w =",
+      perceptron_step(w, f1, -1)[0])
+```
+
+```text
+(a) w = [4, 1, 1]    classifies 2 of 5 correctly
+(a) w = [2, -1, 1]   classifies 2 of 5 correctly
+(a) w = [-2, 1, -1]  classifies 2 of 5 correctly
+(b) add x3 = |x1| + |x2|        x3 = [4.0, 2.5, 4.0, 4.0, 5.0]  -> no clean pass in 5000 epochs
+(b) add x3 = x1 * x2            x3 = [3.0, -1.5, 4.0, 3.0, 4.0]  -> separable (clean pass at epoch 3)
+(b) add x3 = (x1 mod 2) * |x2|  x3 = [3.0, 1.5, 0.0, 1.0, 0.0]  -> separable (clean pass at epoch 2)
+(c) activation 9 -> predict 1  truth -1;  new w = [ 0  1 -1  2]
+```
+
+**(a)** None of the three weight vectors gets more than 2 of 5, and no line could: the + at $(2,2)$ sits
+exactly between the − points $(1,3)$ and $(3,1)$ on the line $x_1 + x_2 = 4$. If a wall puts both ends of a
+segment on the − side, the middle of the segment is on the − side too. Answer: none of the above.
+
+**(b)** $|x_1| + |x_2|$ fails for the same reason: it equals 4 at all three of those collinear points, so
+they stay collinear in 3-D with the + in the middle. $x_1 x_2$ works: the + points have $x_1x_2 = 4$, the −
+points have $3, -1.5, 3$, so "$x_1x_2 > 3.5$" separates. $(x_1 \bmod 2)\cdot|x_2|$ works: it is 0 for the
+even-cost gifts (both +) and positive for the odd-cost ones (all −).
+
+**(c)** Sample 1 has features $[1, 1, 3, 1 - 3] = [1,1,3,-2]$. Activation $1 + 2 + 6 + 0 = 9 > 0$, predict
++1, truth −1. Subtract: $[1,2,2,0] - [1,1,3,-2] = [0, 1, -1, 2]$.
+
+**(d)** A multiclass perceptron has one weight vector per class, each as long as the feature vector. Three
+classes, features [bias, cost, popularity]: a $3\times 3$ matrix. (The answer key's justification says the
+perceptron "assigns probabilities to each class"; it doesn't, it assigns *scores* and takes the argmax.
+The size is right.)
+
+<div class="algo" markdown="1">
+**Algorithm card — perceptron exam moves**
+
+1. One update: compute $w\cdot f$; predict $\mathrm{sign}$; if wrong, $w \leftarrow w + y^* f$ (add for a missed +, subtract for a missed −).
+2. Separable? Look for a single feature or simple line that splits the classes; if a + lies on a segment between two − points (or vice versa), no linear separator exists.
+3. Feature maps: a set works if *some* $w$ separates the mapped points. Boundary must leave the origin → need a constant (or something that acts constant on the data). Curved boundary → need a squared/product feature.
+4. Multiclass size: $(\#\text{classes}) \times (\#\text{features incl. bias})$.
+
+$$x_2 = a x_1^2 + c \ \Longleftrightarrow\ w = (0,\ 1,\ -a,\ -c) \text{ on features } (x_1, x_2, x_1^2, 1)$$
+</div>
+
 ## The whole chapter on one napkin
 
 - A linear classifier scores $w\cdot f(x)$ and takes the sign (binary) or the argmax over classes (multiclass).
@@ -490,3 +665,4 @@ $$\text{score}(y) = w_y\cdot f(x), \qquad \text{boundary between } y, y': (w_y -
 - Non-separable data: weights thrash forever. Averaging the weights over time fixes most of the damage.
 - Overtraining is overfitting: use held-out data to decide when to stop.
 - The perceptron has no notion of confidence. That motivates logistic regression.
+- Feature maps make curved boundaries linear: $x_1^2$ for parabolas, $x_1x_2$ for products. A feature set works if *any* weight vector separates the mapped points.

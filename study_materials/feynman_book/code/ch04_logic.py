@@ -396,3 +396,113 @@ for name, s in sentences.items():
     print(f'{name}:  world1={pl_true(s, world)!s:5}  no-smart-students={pl_true(s, dull)}')
 for n, k in [(3, 1), (3, 2), (10, 3)]:
     print(f'a predicate of arity {k} over {n} objects grounds to {n ** k} atoms')
+
+
+# ---- block 10 ----
+# Recitation 4, problem 2: which sentences does a hypothesis entail?
+S1 = Implies(And('X1', 'X2'), 'Y')
+S2 = Implies(Or(Not('X1'), 'X2'), 'Y')
+H1 = Iff('Y', Or('X1', 'X2'))
+TF = lambda b: 'T' if b else 'F'
+print('Y X1 X2 | S1 S2   (only the models of H1)')
+for m in all_models({'Y', 'X1', 'X2'}):
+    if pl_true(H1, m):
+        print(f"{TF(m['Y'])} {TF(m['X1']):>2} {TF(m['X2']):>2} | {TF(pl_true(S1, m)):>2} {TF(pl_true(S2, m)):>2}")
+print('H1 |= S1:', tt_entails(H1, S1), '  H1 |= S2:', tt_entails(H1, S2))
+
+# Part (b): which SAT-solver expression decides "H2 |= S1 and H2 |= S2"?
+options = {
+    'SAT(H & ~(S1 & S2))':  lambda H: satisfiable(And(H, Not(And(S1, S2)))),
+    'SAT(~H | (S1 & S2))':  lambda H: satisfiable(Or(Not(H), And(S1, S2))),
+    '~SAT(H & ~(S1 & S2))': lambda H: not satisfiable(And(H, Not(And(S1, S2)))),
+    '~SAT(~H | (S1 & S2))': lambda H: not satisfiable(Or(Not(H), And(S1, S2))),
+}
+candidates = [H1, 'Y', And('X1', Not('Y')), Iff('Y', 'X1')]
+truth = [tt_entails(H, S1) and tt_entails(H, S2) for H in candidates]
+print('truth for 4 candidate H2s :', truth)
+for name, f in options.items():
+    got = [f(H) for H in candidates]
+    print(f'{name:22s}    : {got}' + ('  <- correct' if got == truth else ''))
+
+# Additional problems 5.1
+print('(X | Y) |= Y            :', tt_entails(Or('X', 'Y'), 'Y'))
+print('~X | (Y & Z) |= X => Y  :', tt_entails(Or(Not('X'), And('Y', 'Z')), Implies('X', 'Y')))
+party = Implies(Or(Implies('Food', 'Party'), Implies('Drinks', 'Party')),
+                Implies(And('Food', 'Drinks'), 'Party'))
+print('party sentence valid    :', valid(party))
+
+
+# ---- block 11 ----
+def drop_subsumed(clauses):
+    """If clause A is a subset of clause B, B is redundant: whenever A holds, B holds."""
+    return [c for c in clauses if not any(d < c for d in clauses)]
+
+p, q, r = 'p', 'q', 'r'
+for name, s in [('(a)', Implies(Iff(p, q), And(Not(p), r))),
+                ('(b)', And(Or(p, q), And(p, r))),
+                ('(c)', Implies(Implies(p, q), r))]:
+    raw = to_cnf(s)
+    print(f'{name} {show(s)}')
+    print(f'    CNF: {show_cnf(raw)}   simplified: {show_cnf(drop_subsumed(raw))}')
+
+
+# ---- block 12 ----
+def dpll_status(clauses, model):
+    """One line per clause: satisfied, or what's left of it. Then pure literals and unit clauses."""
+    for i, c in enumerate(clauses, 1):
+        v = clause_value(c, model)
+        rest = [l for l in c if l.lstrip('-') not in model]
+        print(f'   ({i}) {show_clause(c):18s}', 'satisfied' if v is True else
+              'FALSE' if v is False else f'-> {show_clause(rest)}' + ('  UNIT' if len(rest) == 1 else ''))
+    open_syms = sorted({l.lstrip('-') for c in clauses for l in c} - set(model))
+    pure = [s for s in open_syms if len({l.startswith('-') for c in clauses
+            if clause_value(c, model) is not True for l in c if l.lstrip('-') == s}) == 1]
+    print('   pure symbols:', pure or 'none')
+
+S = [frozenset(c) for c in (['A', '-B', 'D'], ['-A', 'B', 'E'], ['A', '-C', '-F'],
+                            ['B', 'C', 'F'], ['-C', '-D', '-E'], ['D', 'E', 'F'])]
+model = {'A': False, 'B': True}
+for step, extra in [('start: A=F, B=T', {}), ('pure symbol C -> set C=F', {'C': False}),
+                    ('unit clause (1) -> set D=T', {'D': True})]:
+    model = {**model, **extra}
+    print(step)
+    dpll_status(S, model)
+
+# Part (c): can assigning a pure symbol ever CREATE a unit clause?  Try 3000 random cases.
+rng = random.Random(4)
+created = tested = 0
+for trial in range(3000):
+    cl = [frozenset(c) for c in random_3sat(5, 8, rng.random())]
+    partial = {f'x{v}': rng.random() < 0.5 for v in rng.sample(range(5), rng.randint(0, 2))}
+    s, val = find_pure_symbol(sorted({l.lstrip('-') for c in cl for l in c} - set(partial)), cl, partial)
+    if s is None:
+        continue
+    units = lambda m: {c for c in cl if clause_value(c, m) is None
+                       and sum(l.lstrip('-') not in m for l in c) == 1}
+    tested += 1
+    created += bool(units({**partial, s: val}) - units(partial))
+print(f'pure-symbol assignments tried: {tested}, new unit clauses created: {created}')
+
+
+# ---- block 13 ----
+# Recitation 4, problem 5.2: 3-color a triangle X-Y-Z with propositional symbols.
+nodes, colors, edges = ['X', 'Y', 'Z'], ['R', 'G', 'B'], [('X', 'Y'), ('X', 'Z'), ('Y', 'Z')]
+at_least_one = And(*(Or(*(n + c for c in colors)) for n in nodes))
+differ = And(*(Not(And(a + c, b + c)) for a, b in edges for c in colors))
+at_most_one = And(*(Not(And(n + c1, n + c2)) for n in nodes
+                    for c1, c2 in itertools.combinations(colors, 2)))
+syms = symbols(at_least_one)
+print('symbols needed:', len(syms), '= nodes x colors =', len(nodes) * len(colors))
+loose = models_of(And(at_least_one, differ), syms)
+tight = models_of(And(at_least_one, differ, at_most_one), syms)
+print('triangle, without "at most one color":', len(loose), 'models')
+print('triangle, with it                   :', len(tight),
+      ' true symbols per model:', sorted({len(m) for m in tight}), ' e.g.', min(sorted(m) for m in tight))
+kb = And(at_least_one, differ, at_most_one)
+# Prove KB & XR |= ~YR: add XR (the new fact) and YR (the negated query), expect UNSAT.
+# Is "at most one color" really needed? Remove the Y-Z border and count again.
+open_map = And(at_least_one, *(Not(And(a + c, b + c)) for a, b in edges[:2] for c in colors))
+extra = [m for m in models_of(open_map, syms) if any(len([c for c in colors if n + c in m]) > 1 for n in nodes)]
+print('map without the Y-Z border: models giving some node 2+ colors:', len(extra), ' e.g.', min(sorted(m) for m in extra))
+print('DPLL on KB & XR & YR :', dpll_satisfiable(to_cnf(And(kb, 'XR', 'YR'))))
+print('KB & XR |= ~YR       :', tt_entails(And(kb, 'XR'), Not('YR')))

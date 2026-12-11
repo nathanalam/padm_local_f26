@@ -312,3 +312,109 @@ while hill_climb(8, rng)[1] > 0:
 print(f'hill climbing with random restarts: solved after {restarts} restarts')
 sa = [simulated_annealing(8, rng)[1] for _ in range(20)]
 print(f'simulated annealing, 8 queens: solved {sum(h == 0 for h in sa)}/20 runs')
+
+
+# ---- block 7 ----
+from itertools import combinations
+
+def make_csp(variables, domain, unary, binary):
+    """Build a CSP from unary tests and a list of binary rules (X, Y, test). Several rules
+    on the same pair are ANDed into one constraint; each edge is stored both ways."""
+    cons = {}
+    for X, Y, f in binary:
+        for P, Q, g in [(X, Y, f), (Y, X, lambda y, x, f=f: f(x, y))]:
+            old = cons.get((P, Q))
+            cons[(P, Q)] = g if old is None else (lambda x, y, a=old, b=g: a(x, y) and b(x, y))
+    neighbors = {v: sorted({Y for (X, Y) in cons if X == v}) for v in variables}
+    doms = {v: [x for x in domain if v not in unary or unary[v](x)] for v in variables}  # node consistency
+    return CSP(variables, doms, neighbors, lambda X, x, Y, y: cons[(X, Y)](x, y))
+
+def all_solutions(csp, domains):
+    """Every complete consistent assignment inside the given domains (plain enumeration)."""
+    out = []
+    def rec(assignment, i):
+        if i == len(csp.variables):
+            out.append(tuple(assignment[v] for v in csp.variables))
+            return
+        v = csp.variables[i]
+        for x in domains[v]:
+            if consistent(csp, v, x, assignment):
+                assignment[v] = x
+                rec(assignment, i + 1)
+                del assignment[v]
+    rec({}, 0)
+    return out
+
+ITEMS = {1: 'Pho', 2: 'Apricots', 3: 'Frozen Yogurt', 4: 'Fried Rice', 5: 'Apple Pie', 6: 'Animal Crackers'}
+unary = {'A': lambda x: x != 1,                  # (2)
+         'B': lambda x: x in (2, 3, 6),          # (3)
+         'F': lambda x: x not in (2, 4, 6),      # (4)
+         'J': lambda x: x in (1, 2, 3, 4),       # (5)
+         'T': lambda x: x != 6}                  # (7)
+binary = [('F', 'B', lambda f, b: f != b),                         # (1)
+          ('T', 'J', lambda t, j: t < j),                          # (6)
+          ('F', 'J', lambda f, j: ITEMS[f][0] == ITEMS[j][0]),     # (8)
+          ('B', 'A', lambda b, a: b > a)]                          # (9)
+binary += [(u, o, lambda x, y: x != y) for u in 'JT' for o in 'ABFJT' if o != u]   # (10)
+pot = make_csp('ABFJT', range(1, 7), unary, binary)
+
+print('(b) rule 8 explicitly, (F,J) in', [(f, j) for f in range(1, 7) for j in range(1, 7)
+                                       if ITEMS[f][0] == ITEMS[j][0]])
+print('(c) edges:', len({frozenset((X, Y)) for X in pot.variables for Y in pot.neighbors[X]}))
+print('(d) domains after unary rules:', pot.domains)
+print('    MRV picks', min(pot.variables, key=lambda v: (len(pot.domains[v]), v)))
+pre = {v: list(x) for v, x in pot.domains.items()}
+ac3(pot, pre)
+print('    after AC-3, before assigning F:', pre)
+for val in pot.domains['F']:                           # (e) LCV for F, counted the recitation's way
+    doms = {v: list(x) for v, x in pre.items()}
+    doms['F'] = [val]
+    ok = ac3(pot, doms)
+    sols = all_solutions(pot, doms) if ok else []
+    left = {v: x for v, x in doms.items() if v != 'F'} if ok else 'wiped out'
+    print(f'(e) F={val}: {len(sols)} solutions, domains left {left}')
+
+
+# ---- block 8 ----
+runway = {'A': 'intl', 'B': 'intl', 'C': 'intl', 'D': 'dom', 'E': 'dom'}
+air_unary = {'B': lambda t: t == 1, 'D': lambda t: t >= 3, 'A': lambda t: t <= 2}
+air_binary = [('D', 'C', lambda d, c: d < c)]                # D lands before C leaves
+air_binary += [(X, Y, lambda x, y: x != y) for X, Y in combinations('ABCDE', 2)
+               if runway[X] == runway[Y]]                     # same runway: different slots
+air = make_csp('ABCDE', [1, 2, 3, 4], air_unary, air_binary)
+print('(b) edges:', sorted(''.join(sorted((X, Y))) for X, Y, _ in air_binary))
+print('(c) after unary:', air.domains)
+doms = {v: list(x) for v, x in air.domains.items()}
+ac3(air, doms)
+print('    after AC-3: ', doms)
+
+def fc_mrv_trace(csp):
+    """Forward checking + MRV, ties broken alphabetically, values tried low to high.
+    Records every (variable, value) attempt, including the ones undone later."""
+    tried = []
+    def rec(assignment, domains):
+        if len(assignment) == len(csp.variables):
+            return dict(assignment)
+        var = min((v for v in csp.variables if v not in assignment), key=lambda v: (len(domains[v]), v))
+        for val in sorted(domains[var]):
+            tried.append((var, val))
+            assignment[var] = val
+            nd = {v: list(x) for v, x in domains.items()}
+            nd[var] = [val]
+            if forward_check(csp, var, val, assignment, nd):
+                result = rec(assignment, nd)
+                if result:
+                    return result
+            del assignment[var]
+        return None
+    return rec({}, {v: list(x) for v, x in csp.domains.items()}), tried
+
+sol, tried = fc_mrv_trace(air)
+print('(d) attempts:', tried)
+print('    solution:', sol)
+
+for n in (10, 20, 40):                       # (e) a tree of n planes, n slots each: work ~ n * n^2
+    chain = CSP(range(n), {i: list(range(n)) for i in range(n)},
+                {i: [j for j in (i - 1, i + 1) if 0 <= j < n] for i in range(n)},
+                lambda X, x, Y, y: x != y)
+    print(f'(e) n={n:2d}: tree-solver constraint checks = {tree_solve(chain)[1]}')

@@ -205,3 +205,158 @@ for N in [500, 5_000, 50_000]:
     lw, _ = lw_estimate("B", EV, N, rng)
     gb = gibbs_estimate("B", EV, N, rng, burn_in=500)
     print(f"{N:>7} | {kept:>12} {r_est:>7.4f} | {lw:>7.4f} | {gb:>9.4f}")
+
+
+# ---- block 8 ----
+from fractions import Fraction as Fr
+
+# Recitation 10, problem 3: the chain A -> B -> C -> D.  P(+X | parent's value).
+CH_ORDER = "ABCD"
+CH_PAR = {"A": None, "B": "A", "C": "B", "D": "C"}
+CH_P = {"A": {None: Fr(1, 4)}, "B": {True: Fr(1, 5), False: Fr(1, 3)},
+        "C": {True: Fr(1, 2), False: Fr(3, 4)}, "D": {True: Fr(1, 6), False: Fr(7, 8)}}
+
+def ch_p(var, val, x):
+    """P(var = val | its parent's value in assignment x)."""
+    pt = CH_P[var][x[CH_PAR[var]] if CH_PAR[var] else None]
+    return pt if val else 1 - pt
+
+def parse(s):
+    """'+a -b +c -d' -> {'A': True, 'B': False, ...}"""
+    return {t[1].upper(): t[0] == "+" for t in s.split()}
+
+def matches(x, evidence):
+    return all(x[v] == val for v, val in evidence.items())
+
+SAMPLES = [parse(s) for s in ["+a +b -c -d", "-a +b +c -d", "+a -b -c +d", "-a +b -c +d",
+                              "+a -b +c -d", "-a -b +c -d", "+a +b +c -d", "-a -b +c -d"]]
+# (a-i) prior sampling: just count.
+print("(a-i)  P(+c) ~", Fr(sum(x["C"] for x in SAMPLES), len(SAMPLES)))
+# (a-ii) rejection sampling for P(+c | +a, -d): keep only samples that match the evidence.
+ev = {"A": True, "D": False}
+kept = [x for x in SAMPLES if matches(x, ev)]
+print(f"(a-ii) kept {len(kept)} of {len(SAMPLES)};  P(+c | +a,-d) ~", Fr(sum(x["C"] for x in kept), len(kept)))
+# (b, c) likelihood weighting for P(-a | +b, -d): weight = product of P(evidence | parents).
+ev = {"B": True, "D": False}
+num = den = Fr(0)
+for x in [parse(s) for s in ["-a +b +c -d", "+a +b +c -d", "+a +b -c -d", "-a +b -c -d"]]:
+    w = 1
+    for v in ev:
+        w *= ch_p(v, ev[v], x)
+    den += w
+    num += w if not x["A"] else 0
+    print(f"(b)    sample {' '.join(('+' if x[v] else '-') + v.lower() for v in CH_ORDER)}:"
+          f"  w = P(+b|{'+' if x['A'] else '-'}a) P(-d|{'+' if x['C'] else '-'}c) = {w}")
+print(f"(c)    P(-a | +b,-d) ~ {num / den} = {float(num / den):.3f}")
+
+def ch_exact(query_var, query_val, evidence):
+    """Exact answer by enumerating all 16 worlds, for comparison."""
+    tot = hit = Fr(0)
+    for bits in range(16):
+        x = {v: bool(bits >> i & 1) for i, v in enumerate(CH_ORDER)}
+        if matches(x, evidence):
+            p = 1
+            for v in CH_ORDER:
+                p *= ch_p(v, x[v], x)
+            tot += p
+            hit += p if x[query_var] == query_val else 0
+    return hit / tot
+print(f"       exact P(-a | +b,-d) = {float(ch_exact('A', False, ev)):.3f}")
+
+
+# ---- block 9 ----
+import random
+
+def lw_effective_samples(evidence, N, seed):
+    """Run LW on the chain; return the effective sample size (sum w)^2 / sum w^2."""
+    r = random.Random(seed)
+    s1 = s2 = 0.0
+    for _ in range(N):
+        x, w = {}, 1.0
+        for v in CH_ORDER:
+            if v in evidence:
+                x[v] = evidence[v]
+                w *= float(ch_p(v, x[v], x))
+            else:
+                x[v] = r.random() < float(ch_p(v, True, x))
+        s1 += w
+        s2 += w * w
+    return s1 * s1 / s2
+
+print(f"(d) LW, 1000 samples:  P(D | +a) effective samples = {lw_effective_samples({'A': True}, 1000, 7):.0f}"
+      f",   P(A | +d) effective samples = {lw_effective_samples({'D': True}, 1000, 7):.0f}")
+
+def could_be_gibbs(seq, evidence):
+    """Each step may change at most one variable, and never an evidence variable."""
+    states = [parse(s) for s in seq]
+    if not all(matches(x, evidence) for x in states):
+        return False
+    return all(sum(a[v] != b[v] for v in CH_ORDER) <= 1 for a, b in zip(states, states[1:]))
+
+SEQS = {1: ["+a -b -c +d", "+a -b -c +d", "+a -b +c +d"],
+        2: ["+a -b -c +d", "+a -b -c -d", "-a -b -c +d"],
+        3: ["+a -b -c +d", "+a -b -c -d", "+a +b -c -d"],
+        4: ["+a -b -c +d", "+a -b -c -d", "+a +b -c +d"]}
+for k, seq in SEQS.items():
+    print(f"(e) sequence {k}: could be Gibbs? {could_be_gibbs(seq, {'A': True})}")
+
+
+# ---- block 10 ----
+P4_PARENTS = {"A": "BD", "B": "", "C": "A", "D": "", "E": "BC"}
+
+def topological(order, parents):
+    """Valid sampling order: every parent is sampled before its child."""
+    return all(order.index(p) < order.index(v) for v in parents for p in parents[v])
+
+for order in ["DBCAE", "DEABC", "BACED", "DBACE", "BDACE"]:
+    print(f"(d) order {order}: valid? {topological(order, P4_PARENTS)}")
+
+def parse5(s):
+    return {t[1].upper(): t[0] == "+" for t in s.split(",")}
+SIX = [parse5(s) for s in ["+a,+b,-c,+d,-e", "+a,-b,+c,+d,+e", "-a,+b,+c,+d,-e",
+                           "+a,+b,+c,+d,+e", "+a,-b,-c,-d,+e", "-a,-b,+c,+d,+e"]]
+pm = lambda b: "+" if b else "-"
+kept = [x for x in SIX if x["E"]]
+print(f"(e) rejection, P(+b | +e): kept {len(kept)}, estimate {Fr(sum(x['B'] for x in kept), len(kept))}")
+print("(f) LW weights for P(+b | +e):", sorted({f"P(+e|{pm(x['B'])}b,{pm(x['C'])}c)" for x in kept}))
+# (g) the new net: A's only parent is D.  Evidence +a, so weight = P(+a | d).
+P_a_given_d = {True: 0.2, False: 0.4}
+lw = [(x["B"], P_a_given_d[x["D"]]) for x in SIX if x["A"]]
+print("(g) LW weights:", [w for _, w in lw],
+      f"  P(+b | +a) ~ {sum(w for b, w in lw if b) / sum(w for _, w in lw):.1f}")
+
+
+# ---- block 11 ----
+PONG_ORDER = "RWTVMLC"
+PONG_EV = {"W": True, "T": False}
+
+def parse_pong(s):
+    vals = s.split()
+    return {v: (None if t == "rejected" else t[0] == "+") for v, t in zip(PONG_ORDER, vals)}
+
+def rejection_ok(x):
+    """Rejection sampling stops at the FIRST evidence variable that disagrees."""
+    for v in PONG_ORDER:
+        if x[v] is None:
+            return False                             # stopped without a reason
+        if v in PONG_EV and x[v] != PONG_EV[v]:
+            return all(x[u] is None for u in PONG_ORDER[PONG_ORDER.index(v) + 1:])
+    return True
+
+def who_could(s1, s2):
+    a, b = parse_pong(s1), parse_pong(s2)
+    full = lambda x: None not in x.values()
+    agree = lambda x: full(x) and all(x[v] == val for v, val in PONG_EV.items())
+    algs = []
+    if full(a) and full(b): algs.append("prior")
+    if rejection_ok(a) and rejection_ok(b): algs.append("rejection")
+    if agree(a) and agree(b): algs.append("LW")
+    if agree(a) and agree(b) and sum(a[v] != b[v] for v in PONG_ORDER) <= 1: algs.append("Gibbs")
+    return algs or ["none"]
+
+PAIRS = [("+r +w +t -v +m +l +c", "-r -w -t +v -m +l +c"),
+         ("-r +w -t -v +m +l -c", "-r +w -t +v +m +l -c"),
+         ("-r +w +t rejected rejected rejected rejected", "-r +w -t rejected rejected rejected rejected"),
+         ("+r +w -t +v -m +l -c", "-r +w -t -v -m +l -c")]
+for i, (s1, s2) in enumerate(PAIRS, 1):
+    print(f"(e) pair {i}: {', '.join(who_could(s1, s2))}")

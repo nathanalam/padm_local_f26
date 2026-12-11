@@ -764,6 +764,218 @@ And some rules of thumb, in the spirit of the exam:
 - Edge validity: both endpoints free does not make the edge free; check every $\delta$ (smaller than the thinnest obstacle) or exactly.
 </div>
 
+## Recitation workout: which PRM is optimal, and who can fly the plan?
+
+Recitation 3 adds two refinements to this chapter that are easy to get wrong on an exam. Let's settle both with code.
+
+### The puzzle, part 1: "PRM" is really two algorithms
+
+The lecture's PRM recipe says "sample, connect nearby samples, query", and leaves the connection rule open. The *original* PRM paper had an extra rule: **don't add an edge between two nodes that are already in the same connected component.** That sounds thrifty. If there's already a path between them, why spend a collision check? The *simplified* PRM (**sPRM**, as Karaman and Frazzoli call it) drops that rule: it tests *every* pair of samples within radius $r$ and keeps every free edge.
+
+Here's the question. Both are probabilistically complete. But as $n \to \infty$, does the best path on the roadmap approach the true shortest path? Think about it before you run the code. The thrifty rule means the roadmap can never contain a cycle.
+
+### The code
+
+```python
+def build_roadmap(V, r, skip_same_component):
+    """Connect every pair of samples within radius r by a free straight edge.
+    skip_same_component=True is the ORIGINAL PRM rule (never join two nodes that are
+    already connected); False is the simplified sPRM (Karaman & Frazzoli), which keeps them."""
+    n = len(V)
+    comp = list(range(n))                        # union-find over connected components
+    def find(i):
+        while comp[i] != i:
+            comp[i] = comp[comp[i]]; i = comp[i]
+        return i
+    adj = {i: {} for i in range(n)}
+    D = np.linalg.norm(V[:, None, :] - V[None, :, :], axis=2)
+    for i in range(n):
+        for j in np.argsort(D[i]):
+            j = int(j)
+            if j == i or j in adj[i]:
+                continue
+            if D[i, j] > r:
+                break
+            if skip_same_component and find(i) == find(j):
+                continue                         # original PRM: a path already exists, skip
+            if segment_free(V[i], V[j]):
+                adj[i][j] = adj[j][i] = float(D[i, j])
+                comp[find(i)] = find(j)
+    return adj
+
+print("   n   original PRM (skip same component)   sPRM (keep every free edge)")
+for n in (250, 1000, 2500):
+    rng = np.random.default_rng(5)
+    V = []
+    while len(V) < n:
+        q = rng.uniform(0, SIZE, 2)
+        if point_free(q):
+            V.append(q)
+    V = np.array(V)
+    row = []
+    for skip in (True, False):
+        adj = build_roadmap(V, 1.2, skip)
+        path = prm_query(V, adj, 10, START, GOAL)
+        edges = sum(len(e) for e in adj.values()) // 2
+        row.append(f"{edges:6d} edges, length {path_length(path):5.2f}")
+    print(f"{n:5d}   {row[0]:31s}      {row[1]}")
+```
+
+```text
+   n   original PRM (skip same component)   sPRM (keep every free edge)
+  250      249 edges, length 19.78             1479 edges, length 15.74
+ 1000      999 edges, length 21.18            24724 edges, length 15.23
+ 2500     2499 edges, length 25.59           154405 edges, length 14.96
+```
+
+### What just happened
+
+Look at the edge counts on the left: exactly $n - 1$ every time. The skip-same-component rule builds a **tree** (a spanning tree once everything is connected). A tree has exactly one route between any two nodes, and that route is whatever zigzag the random insertion order happened to produce. More samples don't fix it; here the path even got *longer* (19.8, 21.2, 25.6). Nothing pulls the tree toward short routes, so the one route it offers is just whatever chain of small hops the insertion order produced. Same disease as plain RRT: early connections are frozen and shortcuts are thrown away.
+
+The sPRM roadmap keeps the cycles, the shortcuts. Its path length falls steadily, 15.7, 15.2, 15.0, toward the same optimum RRT\* was approaching. That's **asymptotic optimality**:
+
+$$\lim_{n\to\infty} \Pr\big(|c_n - c^*| > \epsilon\big) = 0 \quad \text{for every } \epsilon > 0,$$
+
+where $c_n$ is the best cost found with $n$ samples. The price shows in the right column too: with a fixed radius, the number of edges grows like $n^2$ (154,405 edges for 2,500 nodes). That's the reason for PRM\*: shrink $r$ like $(\log n/n)^{1/d}$ so each node keeps only about $\log n$ neighbors, and you keep asymptotic optimality at far lower cost. (And the $k$-nearest PRM we built earlier, with a fixed $k$, is *not* asymptotically optimal.) So when the lecture's table puts an optimality checkmark next to "PRM", read it as sPRM/PRM\*, not the original component-skipping PRM.
+
+| Algorithm | Prob. complete | Asymp. optimal | Queries |
+|---|---|---|---|
+| PRM (original, skip same component) | yes | no | multi |
+| sPRM (all pairs within $r$) / PRM\* | yes | yes | multi |
+| RRT | yes | no | single |
+| RRT\* | yes | yes | single |
+
+### The puzzle, part 2: a quadrotor and a fixed-wing plane
+
+Same warehouse, two aircraft (treat our 2D room as a slice of the sky). The recitation asks a string of yes/no questions. Configuration space first: both are rigid bodies in 3D, so **6** dimensions, $(x, y, z, \text{roll}, \text{pitch}, \text{yaw})$. Remember, C-space asks which poses exist, not how you can move between them.
+
+Then: will PRM or RRT *eventually* find a plan each vehicle can actually fly? Here's the physics that matters.
+
+- The **quadrotor** can hover, stop, yaw in place, and fly off in a new direction. It has no real limit on which direction it moves next (only bounded acceleration, which we can mostly ignore). People call that **quasiholonomic**. A path made of straight segments is fine: stop at each corner, turn, go.
+- The **fixed-wing** plane can't stop or hover, can't slide sideways, and has a minimum turning radius. A sharp corner in a path needs an infinite turn rate. That's a **differential (nonholonomic) constraint**.
+
+PRM's local planner just checks "is the straight segment free?" It never asks "can the vehicle fly this segment?" RRT's steer function can do better: instead of drawing a line, it *simulates* an admissible control, so every edge is flyable by construction. Let's model the plane as $\dot x = v\cos\theta$, $\dot y = v\sin\theta$, $\dot\theta = \omega$ with $|\omega| \le 1$, and compare.
+
+### The code
+
+```python
+def corner_turns(path):
+    """Heading change (degrees) at each interior vertex of a piecewise-straight path."""
+    out = []
+    for a, b, c in zip(path, path[1:], path[2:]):
+        h1 = math.atan2(b[1] - a[1], b[0] - a[0])
+        h2 = math.atan2(c[1] - b[1], c[0] - b[0])
+        out.append(abs(math.degrees((h2 - h1 + math.pi) % (2 * math.pi) - math.pi)))
+    return out
+
+def fly(x, y, th, omega, T, v=1.0, steps=8):
+    """Forward-simulate the fixed-wing model  x' = v cos th, y' = v sin th, th' = omega."""
+    pts, dt = [(x, y)], T / steps
+    for _ in range(steps):
+        x += v * math.cos(th) * dt; y += v * math.sin(th) * dt; th += omega * dt
+        pts.append((x, y))
+    return pts, (x, y, th)
+
+def kinodynamic_rrt(rng, w_max=1.0, T=0.6, tol=0.6, max_iter=20000):
+    """RRT whose steer only proposes FLYABLE edges: try a few admissible turn rates
+    |omega| <= w_max for time T and keep the one that ends closest to the sample."""
+    nodes, parent, ctrl = [(START[0], START[1], math.pi / 4)], [-1], [0.0]
+    xy = np.zeros((max_iter + 1, 2)); xy[0] = START
+    for it in range(1, max_iter + 1):
+        q_rand = np.array(GOAL) if rng.random() < 0.05 else rng.uniform(0, SIZE, 2)
+        i = int(np.argmin(np.linalg.norm(xy[:len(nodes)] - q_rand, axis=1)))
+        best = None
+        for omega in np.linspace(-w_max, w_max, 5):
+            pts, end = fly(*nodes[i], omega, T)
+            ok = all(segment_free(p, q) for p, q in zip(pts, pts[1:]))   # check the WHOLE trajectory
+            d = math.dist(end[:2], q_rand)
+            if ok and (best is None or d < best[0]):
+                best = (d, end, omega)
+        if best is None:
+            continue
+        nodes.append(best[1]); parent.append(i); ctrl.append(best[2]); xy[len(nodes) - 1] = best[1][:2]
+        if math.dist(best[1][:2], GOAL) <= tol:
+            path, j = [], len(nodes) - 1
+            while j != -1:
+                path.append(j); j = parent[j]
+            return path[::-1], nodes, parent, ctrl, it
+    return None, nodes, parent, ctrl, max_iter
+
+turns = corner_turns(p1)
+print(f"PRM path (query 1): {len(turns)} corners, sharpest heading jump {max(turns):.0f} deg")
+print("  quadrotor: stop, yaw, go -> flyable.  fixed-wing: a jump needs an infinite turn rate -> not flyable")
+path_ids, nodes, kparent, ctrl, iters = kinodynamic_rrt(np.random.default_rng(2))
+traj = [START]                                      # rebuild the flown trajectory, edge by edge
+for j in path_ids[1:]:
+    traj += fly(*nodes[kparent[j]], ctrl[j], 0.6)[0][1:]
+def max_turn_rate(pts, dt):
+    """Largest heading change between consecutive straight pieces, divided by the time step."""
+    return max(math.radians(t) for t in corner_turns(pts)) / dt
+print(f"kinodynamic RRT: reached goal after {iters} iterations, {len(nodes)} tree nodes, "
+      f"{len(path_ids) - 1} edges, flight time {0.6 * (len(path_ids) - 1):.1f}")
+print(f"  turn rate needed along the whole flown path: {max_turn_rate(traj, 0.6 / 8):.2f} rad/s (limit 1.00)")
+render([nodes[j][:2] for j in path_ids])
+```
+
+```text
+PRM path (query 1): 19 corners, sharpest heading jump 53 deg
+  quadrotor: stop, yaw, go -> flyable.  fixed-wing: a jump needs an infinite turn rate -> not flyable
+kinodynamic RRT: reached goal after 1162 iterations, 358 tree nodes, 33 edges, flight time 19.8
+  turn rate needed along the whole flown path: 1.00 rad/s (limit 1.00)
+........****........******..............
+......***..*********...###**********....
+......*..............#########......G...
+.....**##########...###########.........
+.....*############..###########.........
+....**#############..#########..#####...
+...**##############....####...#########.
+..*...################.......##########.
+..*....##################.....#########.
+..***.........############.....#######..
+....*********##############.............
+.....######.*##############.............
+....########**####################......
+...##########**.####################....
+...##########.*........#############....
+.....######.***........#############....
+.........****...........###########.....
+....*****.................#######.......
+....S...................................
+........................................
+```
+
+### What just happened
+
+First, our old PRM path from query 1. It has 19 corners, the sharpest a 53-degree kink. The quadrotor shrugs: stop, yaw 53 degrees, continue. The fixed-wing can't do it, because turning 53 degrees in zero time is an infinite turn rate. So PRM (any PRM, with a straight-line local planner) will eventually find a **kinematically** feasible path for both aircraft, and that path is also **dynamically** feasible for the quadrotor, but **not** for the fixed-wing.
+
+Then the kinodynamic RRT. Its steer doesn't draw lines. It takes the nearest node, which now has a heading as well as a position, tries five turn rates between $-1$ and $1$ for 0.6 seconds each, simulates the flight, collision-checks the *whole simulated trajectory* (not just the endpoint), and keeps whichever one ends nearest the random sample. Every edge is a piece of real flight. We then rebuilt the entire flown path and measured the turn rate it requires: exactly the limit, 1.00 rad/s, never more. Notice the path in the picture is smooth, with long arcs instead of kinks. That's what "RRT handles dynamics through steer" really means: if steer only proposes feasible edges, any root-to-leaf path is executable, for the quadrotor *and* the fixed-wing.
+
+Why can't PRM just use the same trick? Because PRM has to connect two *given* configurations, $(x, y, \theta)$ to $(x', y', \theta')$. For the plane, that's a **two-point boundary value problem**: find a control that starts exactly here and ends exactly there. In general that's as hard as the planning problem itself. RRT only needs to roll forward from a node and land *somewhere* useful, which is easy. (Designing a steer that lands *exactly* on a target is the hard version, which is why "generating an efficient steer function is as hard as any planning problem" is a true statement.)
+
+So the recitation's answers, in one breath: C-space 6; PRM eventually finds kinematically feasible plans for both (yes) and dynamically feasible plans for the quadrotor (yes) but not the fixed-wing (no); RRT with a dynamics-aware steer finds dynamically feasible plans for both (yes, yes). True statements: "PRM is efficient because the roadmap can be reused" (multi-query) and "an efficient steer for RRT is as hard as any planning problem". False: the RRT tree is easily reused (it's rooted at one start), and "steer is easy". "Gaussian sampling is efficient because it samples near obstacles" is a distractor: Gaussian sampling's point is to put samples near obstacle boundaries so narrow passages get covered, not query reuse or steering.
+
+<div class="algo" markdown="1">
+**Algorithm card — sPRM and kinodynamic RRT**
+
+*sPRM:* $V \leftarrow n$ free samples; for every $v \in V$ and every $u \in \mathrm{Near}(v, r)\setminus\{v\}$: if $\mathrm{CollisionFree}(v, u)$, add edges $(v,u),(u,v)$. Keep edges even inside one component. Query: connect start and goal, run Dijkstra/A\*.
+
+*Kinodynamic RRT:* as RRT, but $x_\text{new}$ is the state reached by simulating $\dot x = f(x, u)$ from $x_\text{nearest}$ with an admissible $u$ (chosen to head toward $x_\text{rand}$) for a time $\Delta t$; collision-check the *entire* simulated trajectory.
+
+$$\text{Prob. complete: } \Pr(\text{solution found after } n \text{ samples}) \to 1 \qquad \text{Asymp. optimal: } \Pr(|c_n - c^*| > \epsilon) \to 0$$
+
+Original PRM: prob. complete, not asymptotically optimal. sPRM, PRM\*, RRT\*: both. RRT: complete in probability only. None of them can prove infeasibility.
+</div>
+
+<div class="trap" markdown="1">
+**Watch out (recitation traps)**
+
+- "No solution found after $n$ samples" proves nothing. No fixed sample budget guarantees success.
+- Original PRM skips edges inside a component: a forest, frozen routes, **not** asymptotically optimal. sPRM keeps them: asymptotically optimal (but $O(n^2)$ edges with fixed $r$).
+- C-space dimension ignores dynamics: quadrotor and fixed-wing are both 6-D; a car is still 3-D.
+- PRM's straight-line local planner ignores kinodynamic constraints: fine for holonomic or quasiholonomic robots (quadrotor), wrong for a fixed-wing or a car.
+- RRT with a dynamically feasible steer (forward-simulating admissible controls) yields executable paths for any vehicle. Exact steering to a target is a two-point BVP, as hard as planning.
+</div>
+
 ## The whole chapter on one napkin
 
 - A configuration $q$ pins down every point of the robot; DOF = dimension of C-space. Disc in the plane: 2. Rigid body: 3 (2D), 6 (3D). Arm: number of joints. Car: still 3.
@@ -774,3 +986,5 @@ And some rules of thumb, in the spirit of the exam:
 - RRT: nearest node, steer a step toward a random sample, add if free. Single-query, handles dynamics, Voronoi bias makes it explore; goal bias helps in moderation.
 - PRM and RRT: probabilistically complete, not optimal, can't prove infeasibility.
 - RRT\*: choose the cheapest parent within $r$, then rewire neighbors through the new node. Asymptotically optimal.
+- Original PRM (skip edges within a component) builds a tree: not asymptotically optimal. sPRM keeps every free edge within $r$: asymptotically optimal.
+- Quadrotor (quasiholonomic) can fly PRM's straight segments; a fixed-wing can't. RRT with a steer that simulates admissible controls gives flyable plans for both.

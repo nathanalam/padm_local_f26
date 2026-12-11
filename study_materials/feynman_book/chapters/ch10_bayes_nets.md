@@ -732,6 +732,564 @@ Every node is independent of its non-descendants given its parents, and independ
 - Markov blanket of $X$ = parents + children + children's other parents (not grandparents, not grandchildren).
 </div>
 
+## Recitation workout: one joint table, every rule
+
+### The puzzle
+
+Recitation 8 has a problem with a lovely name, "two kids in a trenchcoat." You get one joint table over three binary variables $A, B, C$, and you're asked to compute the *same* number, $P(a_1, c_1 \mid b_0)$, four different ways: by the normalization trick, by the product rule, through the marginal $P(A, C)$, and by Bayes' rule. Then you're asked whether $A \perp B$ and whether $B \perp C \mid A$. The point is that all the rules are one rule wearing different coats. If you ever get two different answers, you made an arithmetic slip, and that is a fine way to check your work on an exam.
+
+Here's the table: $P(a_1) = 0.4$, $P(b_1) = 0.5$, and the eight joint entries are $0.18, 0.02, 0.12, 0.08$ for $a_1$ with $(b_1c_1, b_1c_0, b_0c_1, b_0c_0)$, and $0.09, 0.21, 0.03, 0.27$ for $a_0$ in the same order.
+
+### The code
+
+```python
+# Recitation 8, problem 4: one joint table over three binary variables.
+VARS_ABC = ("A", "B", "C")
+P_ABC = {("a1", "b1", "c1"): 0.18, ("a1", "b1", "c0"): 0.02,
+         ("a1", "b0", "c1"): 0.12, ("a1", "b0", "c0"): 0.08,
+         ("a0", "b1", "c1"): 0.09, ("a0", "b1", "c0"): 0.21,
+         ("a0", "b0", "c1"): 0.03, ("a0", "b0", "c0"): 0.27}
+
+def prob(joint, vars_, **fixed):
+    """P(fixed values): add up every row that agrees with them (sums out the rest)."""
+    return sum(p for o, p in joint.items()
+               if all(o[vars_.index(v)] == val for v, val in fixed.items()))
+
+P = lambda **kw: prob(P_ABC, VARS_ABC, **kw)
+# (a) normalization trick: select the b0 rows, normalize, read off (a1, b0, c1).
+print("(a) select+normalize :", round(condition(P_ABC, VARS_ABC, {"B": "b0"})[("a1", "b0", "c1")], 4))
+# (b) product rule: P(a1, c1 | b0) = P(a1, b0, c1) / P(b0).
+print("(b) product rule     :", round(P(A="a1", B="b0", C="c1") / P(B="b0"), 4))
+# (c) the marginal P(A, C): sum B out.
+print("(c) P(A,C)           :", {(a, c): round(P(A=a, C=c), 2) for a in ("a1", "a0") for c in ("c1", "c0")})
+# (d) Bayes' rule with P(b0 | a1, c1) (the recitation gives it as 0.4; we check that too).
+p_b0_given_a1c1 = P(A="a1", B="b0", C="c1") / P(A="a1", C="c1")
+print("(d) Bayes' rule      :", round(p_b0_given_a1c1 * P(A="a1", C="c1") / P(B="b0"), 4),
+      f"  using P(b0|a1,c1) = {p_b0_given_a1c1:.2f}")
+# (e) chain rule P(A)P(B|A)P(C|A,B), simplified by an ASSUMED independence.
+p_c1_a1b1 = P(A="a1", B="b1", C="c1") / P(A="a1", B="b1")          # 0.9
+print("(e-i)  assume A _|_ B     : P(a1)P(b1)P(c1|a1,b1) =",
+      round(P(A="a1") * P(B="b1") * p_c1_a1b1, 4), "  table says", P(A="a1", B="b1", C="c1"))
+p_b1_a1, p_c1_a1 = P(A="a1", B="b1") / P(A="a1"), P(A="a1", C="c1") / P(A="a1")
+print("(e-ii) assume B _|_ C | A : P(a1)P(b1|a1)P(c1|a1) =",
+      round(P(A="a1") * p_b1_a1 * p_c1_a1, 4), "  table says", P(A="a1", B="b1", C="c1"))
+# (f) A _|_ B ?  Need P(a,b) = P(a)P(b) for ALL four pairs.
+ok_f = all(abs(P(A=a, B=b) - P(A=a) * P(B=b)) < 1e-12 for a in ("a1", "a0") for b in ("b1", "b0"))
+print("(f) A _|_ B      :", ok_f)
+# (g) B _|_ C | A ?  Need P(b,c|a) = P(b|a)P(c|a) for ALL eight triples.
+bad = [(a, b, c) for a in ("a1", "a0") for b in ("b1", "b0") for c in ("c1", "c0")
+       if abs(P(A=a, B=b, C=c) / P(A=a) - P(A=a, B=b) / P(A=a) * P(A=a, C=c) / P(A=a)) > 1e-12]
+print("(g) B _|_ C | A  :", not bad, "  first counterexample:", bad[0])
+```
+
+```text
+(a) select+normalize : 0.24
+(b) product rule     : 0.24
+(c) P(A,C)           : {('a1', 'c1'): 0.3, ('a1', 'c0'): 0.1, ('a0', 'c1'): 0.12, ('a0', 'c0'): 0.48}
+(d) Bayes' rule      : 0.24   using P(b0|a1,c1) = 0.40
+(e-i)  assume A _|_ B     : P(a1)P(b1)P(c1|a1,b1) = 0.18   table says 0.18
+(e-ii) assume B _|_ C | A : P(a1)P(b1|a1)P(c1|a1) = 0.15   table says 0.18
+(f) A _|_ B      : True
+(g) B _|_ C | A  : False   first counterexample: ('a1', 'b1', 'c1')
+```
+
+### What just happened
+
+Parts (a) through (d) all print $0.24$, as they must. Look at how each one gets there. The normalization trick never computes $P(b_0)$: it grabs the four $b_0$ rows ($0.12, 0.08, 0.03, 0.27$), which add to $0.5$, and divides. The product rule divides by $P(b_0) = 0.5$ explicitly. Bayes' rule goes the long way around through $P(b_0 \mid a_1, c_1) = 0.12/0.30 = 0.4$ and the marginal $P(a_1, c_1) = 0.3$ from part (c). (A small slip in the official solution to (b): it labels the $0.24$ as "$P(C = c_1 \mid A = a_1, B = b_0)$." The number is right, but it is $P(a_1, c_1 \mid b_0)$. The other conditional, $P(c_1 \mid a_1, b_0) = 0.12/0.20 = 0.6$, is a different thing.)
+
+Part (e) is the one to understand deeply. The chain rule $P(A)P(B\mid A)P(C\mid A,B)$ is always true. An independence *assumption* lets you shorten a factor. Assume $A \perp B$ and the middle factor becomes $P(B)$: you get $0.4 \times 0.5 \times 0.9 = 0.18$, which matches the table, a hint that the assumption is right. Assume $B \perp C \mid A$ and the last factor becomes $P(C \mid A)$: you get $0.15$, which does *not* match $0.18$, so that assumption is false for this table. A wrong independence assumption doesn't crash anything. It just quietly gives you a different distribution.
+
+Parts (f) and (g) settle it. $A \perp B$ holds in all four cells ($0.2 = 0.4 \times 0.5$, $0.3 = 0.6 \times 0.5$, and so on). $B \perp C \mid A$ fails, and one cell is enough: $P(b_1, c_1 \mid a_1) = 0.45$, but $P(b_1 \mid a_1) P(c_1 \mid a_1) = 0.5 \times 0.75 = 0.375$. The recitation's shortcut is the same fact in another form: $P(b_0 \mid a_1, c_1) = 0.4 \neq 0.5 = P(b_0 \mid a_1)$. Here is a table where variables are independent but *not* conditionally independent: the "neither implies the other" trap, live.
+
+The same recitation has a second probability problem ("Chances are good") with an activity $A$, a visitor $V$ and a grade $G$. It's mostly reading tables, but two parts hide real ideas: which products are legal chain-rule expansions, and a Bayes' rule step that uses a *given* $P(G = \text{fail})$.
+
+```python
+# Recitation 8, problem 7.  P(A), P(G | A) with one missing entry x.
+P_act = {"sleep": 0.3, "study": 0.4, "party": 0.3}
+P_pass_given_act = {"sleep": 0.3, "study": 0.9, "party": 0.2}
+x_fail = 1 - P_pass_given_act["study"]                     # (a) each conditional row sums to 1
+print(f"(a) x = P(fail | study) = {x_fail:.1f}")
+print(f"(c) P(pass, study) = P(study) P(pass|study) = {P_act['study'] * 0.9:.2f}")
+
+def is_chain_rule(terms, all_vars):
+    """terms: list of (variable, conditioning set). A valid chain-rule expansion
+    introduces each variable exactly once, conditioned on exactly those introduced before."""
+    seen = []
+    for var, given in terms:
+        if var in seen or set(given) != set(seen):
+            return False
+        seen.append(var)
+    return sorted(seen) == sorted(all_vars)
+
+options = {"P(A)P(V|A)P(G|A,V)": [("A", ""), ("V", "A"), ("G", "AV")],
+           "P(V)P(A|V)P(G|V,A)": [("V", ""), ("A", "V"), ("G", "VA")],
+           "P(G)P(G|A)P(G|A,V)": [("G", ""), ("G", "A"), ("G", "AV")],
+           "P(G)P(A|V)P(G|A,V)": [("G", ""), ("A", "V"), ("G", "AV")],
+           "P(G)P(A|G)P(V|G,A)": [("G", ""), ("A", "G"), ("V", "GA")]}
+for name, terms in options.items():
+    print(f"(e) {name:<20} valid chain rule? {is_chain_rule(terms, 'AVG')}")
+
+# (g) Bayes' rule with the GIVEN P(fail) = 0.35 ... and with the P(fail) the tables imply.
+p_fail_implied = sum(P_act[a] * (1 - P_pass_given_act[a]) for a in P_act)
+print(f"(g) P(sleep | fail) = 0.3*0.7/0.35 = {0.3 * 0.7 / 0.35:.2f}"
+      f"   (tables imply P(fail) = {p_fail_implied:.2f}, giving {0.3 * 0.7 / p_fail_implied:.3f})")
+```
+
+```text
+(a) x = P(fail | study) = 0.1
+(c) P(pass, study) = P(study) P(pass|study) = 0.36
+(e) P(A)P(V|A)P(G|A,V)   valid chain rule? True
+(e) P(V)P(A|V)P(G|V,A)   valid chain rule? True
+(e) P(G)P(G|A)P(G|A,V)   valid chain rule? False
+(e) P(G)P(A|V)P(G|A,V)   valid chain rule? False
+(e) P(G)P(A|G)P(V|G,A)   valid chain rule? True
+(g) P(sleep | fail) = 0.3*0.7/0.35 = 0.60   (tables imply P(fail) = 0.49, giving 0.429)
+```
+
+Parts (a) and (c) are the two most basic moves in the book: a conditional row sums to one, and the product rule turns a conditional into a joint. Part (e) is worth a careful look, because the chain rule can be written in *any* order, but only in a specific shape: each variable appears once on the left of a bar, conditioned on exactly the variables that came before it. $P(G)P(A\mid G)P(V\mid G,A)$ looks odd (grade "before" activity, against the causal story), but it's a perfectly valid expansion. The two wrong options either use $G$ twice or forget to condition on what came before.
+
+Part (h) of the problem asks which statements about normalizing are true. Normalizing divides every entry by the total so the entries sum to 1. It does *not* remove rows that disagree with evidence (that's *selecting*, a separate step), and it does not sum out hidden variables (that's *marginalizing*). Select, sum out, normalize: three distinct moves.
+
+Part (f) is a nice reading exercise: in the $P(G \mid A, V)$ table, the two rows for $A = \text{party}$ are identical whether or not the visitor came ($0.2$ pass either way), so $P(G \mid \text{party}, V) = P(G \mid \text{party})$. That's conditional independence of $G$ and $V$ *for one value* of $A$, and only for that one: for sleep and study, the visitor matters.
+
+And part (g) has a wrinkle you should know about. The official answer, $0.6$, follows Bayes' rule correctly *with the number the problem hands you*, $P(G = \text{fail}) = 0.35$. But that number isn't consistent with the problem's own tables: $\sum_a P(a)P(\text{fail} \mid a) = 0.21 + 0.04 + 0.24 = 0.49$. Using the tables throughout, $P(\text{sleep} \mid \text{fail}) = 0.21 / 0.49 \approx 0.43$. On an exam, use the number they give you; just know that the numbers in a made-up problem don't always agree with each other. Here's the honest lesson: Bayes' rule needs a denominator, and the denominator *is* a sum over the numerators you could have written for every value of $A$. If you compute it that way (the normalization trick), you can't get an inconsistent answer.
+
+<div class="algo" markdown="1">
+**Algorithm card — One number, four routes**
+
+1. **Normalization trick:** select rows matching the evidence, divide by their sum.
+2. **Product rule:** $P(x \mid y) = P(x, y) / P(y)$.
+3. **Marginal first:** $P(x, z) = \sum_y P(x, y, z)$, then condition.
+4. **Bayes' rule:** $P(x \mid y) = P(y \mid x) P(x) / P(y)$, with $P(y) = \sum_x P(y\mid x)P(x)$.
+
+Chain rule in any order: each variable once, conditioned on exactly its predecessors. An independence assumption shortens a factor: $A \perp B \Rightarrow P(B\mid A) = P(B)$; $B \perp C \mid A \Rightarrow P(C\mid A, B) = P(C \mid A)$.
+
+*Checking independence:* every cell must match; one mismatched cell disproves it.
+</div>
+
+<div class="trap" markdown="1">
+**Watch out (exam traps)**
+
+- Normalizing does not select evidence rows and does not sum out variables. It only rescales so the entries sum to 1.
+- A wrong independence assumption still produces numbers. The only way to catch it is to compare against the true joint, cell by cell.
+- $A \perp B$ held here while $B \perp C \mid A$ failed. Neither kind of independence implies the other.
+- If a problem *gives* you $P(e)$, use it; if it doesn't, get it as the sum of the unnormalized numerators.
+</div>
+
+## Recitation workout: reading a Bayes' net
+
+### The puzzle
+
+Recitation 9 is a drill in *reading* a network. Given only the picture, you should be able to write the joint as a product, count the entries in any CPT, say which independences are guaranteed, and spot a graph that isn't a legal Bayes' net at all. And given the picture *plus* numbers, you should be able to answer any query. None of this needs new ideas; it needs the machinery we built, run carefully. So let's let the machine do the drill, and then I'll tell you the hand method it's following.
+
+We'll warm up with a small numeric net from Recitation 8: a gene variant $G$ makes disease $A$ more likely, and diseases $A$ and $B$ (independent of each other) both cause symptom $S$. So $G \to A \to S \leftarrow B$.
+
+### The code
+
+```python
+# Recitation 8, problem 6: G -> A -> S <- B, with the recitation's CPTs.
+DISEASE = [cpt("G", [], {(): 0.1}),
+           cpt("A", ["G"], {("+g",): 1.0, ("-g",): 0.1}),
+           cpt("B", [], {(): 0.4}),
+           cpt("S", ["A", "B"], {("+a", "+b"): 1.0, ("+a", "-b"): 0.9,
+                                 ("-a", "+b"): 0.8, ("-a", "-b"): 0.1})]
+
+def ask(net, query, evidence):
+    """P(+query | evidence) by variable elimination over all the other variables."""
+    names = [f.vars[-1] for f in net]              # cpt() puts the child last
+    hidden = [v for v in names if v != query and v not in evidence]
+    res, _ = variable_elimination(net, query, evidence, hidden)
+    return res.table[("+" + query.lower(),)]
+
+world = {"G": "+g", "A": "+a", "B": "+b", "S": "+s"}
+p_world = 1.0
+for f in DISEASE:
+    p_world *= f.table[tuple(world[v] for v in f.vars)]
+print(f"(a) P(+g,+a,+b,+s) = {p_world:.4f}")
+print(f"(b) P(+a)          = {ask(DISEASE, 'A', {}):.4f}")
+print(f"(c) P(+a | +b)     = {ask(DISEASE, 'A', {'B': '+b'}):.4f}")
+print(f"(d) P(+a | +s, +b) = {ask(DISEASE, 'A', {'S': '+s', 'B': '+b'}):.4f}")
+print(f"(e) P(+g | +a)     = {ask(DISEASE, 'G', {'A': '+a'}):.4f}")
+print(f"(f) P(+g | +b)     = {ask(DISEASE, 'G', {'B': '+b'}):.4f}")
+print(f"    P(+g | +b, +s) = {ask(DISEASE, 'G', {'B': '+b', 'S': '+s'}):.4f}   (S observed: the v-structure opens)")
+```
+
+```text
+(a) P(+g,+a,+b,+s) = 0.0400
+(b) P(+a)          = 0.1900
+(c) P(+a | +b)     = 0.1900
+(d) P(+a | +s, +b) = 0.2267
+(e) P(+g | +a)     = 0.5263
+(f) P(+g | +b)     = 0.1000
+    P(+g | +b, +s) = 0.1193   (S observed: the v-structure opens)
+```
+
+### What just happened
+
+Part (a) is one lookup per node: $0.1 \times 1.0 \times 0.4 \times 1.0 = 0.04$. Part (b) sums out $G$: $P(+a) = 1.0(0.1) + 0.1(0.9) = 0.19$. Parts (c) and (f) are the d-separation payoff: $A$ and $B$ meet only at the collider $S$, and $G$ reaches $B$ only through that same collider, so with $S$ unobserved, learning $+b$ changes nothing. You could answer them without any arithmetic.
+
+Part (d) is explaining away again. Given the symptom *and* disease $B$, disease $A$ is only a bit more likely than its prior ($0.227$ versus $0.19$), because $B$ already explains the symptom ($P(+s \mid -a, +b) = 0.8$). The hand computation is the normalization trick on two numbers: $P(+a)P(+b)P(+s\mid+a,+b) = 0.076$ against $P(-a)P(+b)P(+s\mid-a,+b) = 0.2592$. Part (e) is Bayes' rule up the arrow: $0.1/(0.1 + 0.09) \approx 0.526$. The last line is my addition, to show the other side of (f): once you observe $S$, the path $G \to A \to S \leftarrow B$ is open, and $B$ *does* change your belief about the gene.
+
+Now the main drill. Recitation 9's first net has edges $A\to B$, $A \to C$, $B \to D$, $D \to F$, $E \to F$, $D \to G$.
+
+```python
+R9_EDGES = [("A", "B"), ("A", "C"), ("B", "D"), ("D", "F"), ("E", "F"), ("D", "G")]
+g9 = make_graph(R9_EDGES)
+par9 = g9[1]
+print("(a) joint =", " ".join(f"P({v}|{','.join(sorted(par9[v]))})" if par9[v] else f"P({v})"
+                            for v in "ABCDEFG"))
+for v in "ADF":                        # (b) each variable has 4 values
+    k = len(par9[v])
+    print(f"(b) CPT at {v}: {k} parent(s) -> 4^{k + 1} = {4 ** (k + 1)} entries")
+print("(c) guaranteed?")
+for a, b, ev in [("B", "C", []), ("A", "F", []), ("D", "E", ["F"]), ("E", "A", ["D"]),
+                 ("F", "G", ["D"]), ("B", "F", ["D"]), ("C", "G", []), ("D", "E", [])]:
+    check(g9, a, b, ev)
+```
+
+```text
+(a) joint = P(A) P(B|A) P(C|A) P(D|B) P(E) P(F|D,E) P(G|D)
+(b) CPT at A: 0 parent(s) -> 4^1 = 4 entries
+(b) CPT at D: 1 parent(s) -> 4^2 = 16 entries
+(b) CPT at F: 2 parent(s) -> 4^3 = 64 entries
+(c) guaranteed?
+  B _|_ C        : NOT guaranteed, active path B-A-C
+  A _|_ F        : NOT guaranteed, active path A-B-D-F
+  D _|_ E | F    : NOT guaranteed, active path D-F-E
+  E _|_ A | D    : independent
+  F _|_ G | D    : independent
+  B _|_ F | D    : independent
+  C _|_ G        : NOT guaranteed, active path C-A-B-D-G
+  D _|_ E        : independent
+```
+
+Every answer matches the official key. The hand method is exactly what `check` does: list the undirected paths, cut them into triples, and ask of each triple "chain/fork with the middle observed, or collider with nothing at or below it observed?" Either one kills the path.
+
+One honest correction. For $E \perp A \mid D$ and $D \perp E$, the official solution argues through a collider "$E \to G \leftarrow D$." Look at the figure again: $G$'s only parent is $D$ (the solution's own factorization says $P(G \mid D)$). The arrows from $D$ and $E$ cross, so the collider is actually $D \to F \leftarrow E$. The conclusions are still right (that collider is unobserved, with no observed descendants, so it blocks), but the reason is $F$, not $G$. Notice that the very same collider is what makes $D \perp E \mid F$ *false*.
+
+Part (d) of that problem asks a different kind of question: given actual CPTs for the chain $A \to B \to C \to D$, which *unconditional* independences do the *numbers* imply? The tables are $P(+a) = 0.8$; $P(+b\mid+a) = 0.9$, $P(+b\mid -a) = 0.6$; $P(+c \mid +b) = P(+c\mid -b) = 0.8$; $P(+d\mid+c) = 0.25$, $P(+d \mid -c) = 0.5$.
+
+```python
+from itertools import combinations
+
+CHAIN9 = [cpt("A", [], {(): 0.8}), cpt("B", ["A"], {("+a",): 0.9, ("-a",): 0.6}),
+          cpt("C", ["B"], {("+b",): 0.8, ("-b",): 0.8}),
+          cpt("D", ["C"], {("+c",): 0.25, ("-c",): 0.5})]
+joint9 = CHAIN9[0]
+for f in CHAIN9[1:]:
+    joint9 = joint9.join(f)
+
+def independent_in_numbers(joint, u, v):
+    """Does P(u, v) = P(u) P(v) hold in every cell of this specific joint?"""
+    puv = joint
+    for w in joint.vars:
+        if w not in (u, v):
+            puv = puv.sum_out(w)
+    pu, pv = puv.sum_out(v), puv.sum_out(u)
+    iu, iv = puv.vars.index(u), puv.vars.index(v)
+    return all(abs(p - pu.table[(a[iu],)] * pv.table[(a[iv],)]) < 1e-12
+               for a, p in puv.table.items())
+
+chain_g = make_graph([("A", "B"), ("B", "C"), ("C", "D")])
+for u, v in combinations("ABCD", 2):
+    print(f"{u},{v}: graph guarantees independence? {d_separated(chain_g, u, v)[0]!s:<5}"
+          f"   numbers independent? {independent_in_numbers(joint9, u, v)}")
+```
+
+```text
+A,B: graph guarantees independence? False   numbers independent? False
+A,C: graph guarantees independence? False   numbers independent? True
+A,D: graph guarantees independence? False   numbers independent? True
+B,C: graph guarantees independence? False   numbers independent? True
+B,D: graph guarantees independence? False   numbers independent? True
+C,D: graph guarantees independence? False   numbers independent? False
+```
+
+The graph guarantees nothing here: every pair is connected by an active chain. But the numbers have a hidden independence. $P(+c \mid b)$ is $0.8$ no matter what $B$ is, so the arrow $B \to C$ carries no information. The official answer lists $A \not\perp B$, $C \not\perp D$, $B \perp C$. That's right as far as it goes, but the code shows three more independences that follow: once the $B \to C$ link is dead, *nothing* upstream of it ($A$ or $B$) can tell you anything about anything downstream ($C$ or $D$). So $A \perp C$, $A \perp D$, $B \perp D$ also hold. This is the "d-connected does not imply dependent" point from earlier, with real numbers.
+
+Now problem 2, the airplane net. The story says air traffic $A$ and weather $W$ affect inbound arrivals $I$, and $I$ affects departures $D$. Which graphs could represent that? And then, on an extended net with $I \to E$, $I \to C$, $C \to D$, $E \to D$ and every variable ternary, how big are the CPTs, and what happens if we merge $E$ and $C$ into one 9-valued variable?
+
+```python
+from math import prod
+
+def is_dag(nodes, edges):
+    """Kahn's algorithm: repeatedly peel off nodes with no incoming edges."""
+    indeg = {n: 0 for n in nodes}
+    for u, v in edges:
+        indeg[v] += 1
+    ready, peeled = [n for n in nodes if indeg[n] == 0], 0
+    while ready:
+        n = ready.pop()
+        peeled += 1
+        for u, v in edges:
+            if u == n:
+                indeg[v] -= 1
+                if indeg[v] == 0:
+                    ready.append(v)
+    return peeled == len(nodes)              # leftovers means a cycle
+
+NEEDED = {("A", "I"), ("W", "I"), ("I", "D")}
+CANDIDATES = {"(i)":   [("A", "I"), ("W", "I"), ("I", "D")],
+              "(ii)":  [("W", "A"), ("A", "I"), ("W", "I"), ("I", "D")],
+              "(iii)": [("D", "A"), ("A", "I"), ("W", "I"), ("I", "D")],
+              "(iv)":  [("W", "I"), ("I", "D")]}
+for name, edges in CANDIDATES.items():
+    print(f"(a) net {name:<5} acyclic={is_dag('AWID', edges)!s:<5} "
+          f"has every stated influence={NEEDED <= set(edges)}")
+
+def cpt_size(dom, child, parents):
+    return dom[child] * prod(dom[p] for p in parents)
+
+dom = dict.fromkeys("AWIECD", 3)
+PLANE = {"A": [], "W": [], "I": ["A", "W"], "E": ["I"], "C": ["I"], "D": ["C", "E"]}
+print("(b) entries in P(I | A, W):", cpt_size(dom, "I", PLANE["I"]))
+before = sum(cpt_size(dom, v, PLANE[v]) for v in "ECD")
+dom["EC"] = dom["E"] * dom["C"]                      # merged variable: 9 values
+after = cpt_size(dom, "EC", ["I"]) + cpt_size(dom, "D", ["EC"])
+print(f"(d) P(E|I)+P(C|I)+P(D|C,E) = {before};  P(EC|I)+P(D|EC) = {after};  change {after - before:+d}")
+g_plane = make_graph([(u, c) for c, ps in PLANE.items() for u in ps])
+for a, b, ev in [("E", "C", []), ("W", "D", ["I"]), ("A", "W", ["D"]), ("A", "C", ["E"])]:
+    check(g_plane, a, b, ev)
+```
+
+```text
+(a) net (i)   acyclic=True  has every stated influence=True
+(a) net (ii)  acyclic=True  has every stated influence=True
+(a) net (iii) acyclic=False has every stated influence=True
+(a) net (iv)  acyclic=True  has every stated influence=False
+(b) entries in P(I | A, W): 27
+(d) P(E|I)+P(C|I)+P(D|C,E) = 45;  P(EC|I)+P(D|EC) = 54;  change +9
+  E _|_ C        : NOT guaranteed, active path E-I-C
+  W _|_ D | I    : independent
+  A _|_ W | D    : NOT guaranteed, active path A-I-W
+  A _|_ C | E    : NOT guaranteed, active path A-I-C
+```
+
+Net (iii) has a cycle ($A \to I \to D \to A$), and a Bayes' net must be a DAG, because the product of CPTs is only guaranteed to be a distribution when you can order the nodes parents-first. Net (iv) is missing the arrow $A \to I$, so it *asserts* that air traffic doesn't affect arrivals, contradicting the story. Net (ii) has an extra arrow $W \to A$. Extra arrows never make a net wrong; they only make it bigger (an arrow says "these *may* be dependent," not "they are"). That's the asymmetry to remember: a *missing* arrow is a claim; an *extra* arrow is just caution.
+
+The CPT size rule is "child's domain times the product of the parents' domains": $P(I \mid A, W)$ has $3^3 = 27$ entries. Merging $E$ and $C$ trades $P(E\mid I)$ (9), $P(C\mid I)$ (9) and $P(D\mid C, E)$ (27), total 45, for $P(EC \mid I)$ ($9 \times 3 = 27$) and $P(D \mid EC)$ ($3 \times 9 = 27$), total 54. Up by 9. (The official solution writes the old total as "$3^2 + 3^2 + 3^2 = 45$"; the last term should be $3^3$, which is the only way it adds to 45.) Merging variables hides the conditional independence $E \perp C \mid I$, and hidden independence always costs entries.
+
+The four d-separation answers match the key. The one to understand is $A \perp W \mid D$: $A \to I \leftarrow W$ is a collider, and $D$ is a descendant of $I$, so observing departures opens it. If departures are late and you know the weather was clear, air traffic becomes the likely culprit.
+
+The last two problems are pure d-separation on new graphs. "Pac Net" has $C \to B \to A \to G \to F$ and $C \to D \to E \to G$. The practice problem has $X \to A \to B \leftarrow C \leftarrow Y$, with $B \to D$ and $A \to E$ hanging off.
+
+```python
+g_pac = make_graph([("C", "B"), ("C", "D"), ("B", "A"), ("D", "E"),
+                    ("A", "G"), ("E", "G"), ("G", "F")])
+print("Pac Net:")
+check(g_pac, "C", "F", ["A", "E"]); check(g_pac, "B", "D", ["F"]); check(g_pac, "B", "D", [])
+pac_par = g_pac[1]
+print("  CPT entries (sum of entries):",
+      ", ".join(f"{v} {2 ** (len(pac_par[v]) + 1)} ({2 ** len(pac_par[v])})" for v in "ABCDEFG"))
+print("X -> A -> B <- C <- Y,  B -> D,  A -> E:")
+g_xy = make_graph([("X", "A"), ("A", "B"), ("C", "B"), ("Y", "C"), ("B", "D"), ("A", "E")])
+for ev in [[], ["A"], ["B"], ["C"], ["D"], ["E"], ["B", "A"], ["D", "C"]]:
+    check(g_xy, "X", "Y", ev)
+```
+
+```text
+Pac Net:
+  C _|_ F | A,E  : independent
+  B _|_ D | F    : NOT guaranteed, active path B-A-G-E-D
+  B _|_ D        : NOT guaranteed, active path B-C-D
+  CPT entries (sum of entries): A 4 (2), B 4 (2), C 2 (1), D 4 (2), E 4 (2), F 4 (2), G 8 (4)
+X -> A -> B <- C <- Y,  B -> D,  A -> E:
+  X _|_ Y        : independent
+  X _|_ Y | A    : independent
+  X _|_ Y | B    : NOT guaranteed, active path X-A-B-C-Y
+  X _|_ Y | C    : independent
+  X _|_ Y | D    : NOT guaranteed, active path X-A-B-C-Y
+  X _|_ Y | E    : independent
+  X _|_ Y | B,A  : independent
+  X _|_ Y | D,C  : independent
+```
+
+For Pac Net, $C \perp F \mid A, E$: both paths from $C$ to $F$ run through $A$ or $E$ as the middle of a chain, and observing them blocks both. $B \perp D \mid F$ is false, as the key says, but look at *why*, because the official reason ("both $B$ and $D$ influence $F$") is only half the story. The first active path the code finds is $B \to A \to G \leftarrow E \leftarrow D$: $G$ is a collider, and observing its descendant $F$ opens it. That's the key's reason. But the third line shows something simpler: the fork $B \leftarrow C \rightarrow D$ through their unobserved common parent is active even with *no* evidence at all. $B$ and $D$ were never guaranteed independent; observing $F$ just adds a second open path.
+
+The CPT sizes answer three quick questions at once. $C$ has no parents, so its CPT has 2 entries, the fewest. And the *sum* of all the entries in a CPT is the number of parent configurations, because each configuration's row is a full distribution summing to 1: $D$ has one binary parent, sum 2; $G$ has two, sum 4.
+
+The $X$–$Y$ problem is the cleanest picture of the rules. With nothing observed, the collider at $B$ blocks the only path, so $X \perp Y$ already (the empty set is the minimal blocking set). Observing $A$ or $C$ keeps it blocked (they're middles of chains). Observing $B$ or its descendant $D$ opens the collider, and since nothing else on the path is observed, the whole path becomes active. Observing $E$ does nothing: it hangs off $A$, it's not a descendant of $B$. And notice the last two lines: observe $B$ *and* $A$ and the path is blocked again by the chain at $A$; observe $D$ *and* $C$, same thing at $C$.
+
+<div class="algo" markdown="1">
+**Algorithm card — Reading a Bayes' net by hand**
+
+1. **Joint:** one factor per node, $P(X \mid \text{parents}(X))$; root nodes get $P(X)$.
+2. **CPT size:** $|\text{dom}(X)| \cdot \prod_{P \in \text{parents}} |\text{dom}(P)|$. **Sum of a CPT's entries** = number of parent configurations.
+3. **Legal net:** must be acyclic. A missing arrow asserts independence; an extra arrow only costs size.
+4. **d-separation:** for each undirected path, check each triple; chain/fork blocked by an observed middle; collider blocked unless the middle or a descendant is observed. Any active path: independence not guaranteed.
+5. **Numbers can add independences** the graph can't see (e.g. a CPT whose rows are identical cuts the arrow).
+
+Merging variables $E, C \to EC$: domain $|E||C|$, never smaller in total than keeping them separate when $E \perp C \mid$ parents.
+</div>
+
+<div class="trap" markdown="1">
+**Watch out (exam traps)**
+
+- When a problem asks "why is this path active," check *every* path. In Pac Net, $B$ and $D$ are dependent through the fork at $C$ even before $F$ is observed.
+- A descendant of a collider opens it (airplanes: $D$ opens $A \to I \leftarrow W$). A node hanging off the *chain* part (like $E$ off $A$) does not.
+- "Which graphs could represent this story?" Extra arrows: still OK. Missing arrows or cycles: not OK.
+- A CPT $P(X\mid \text{parents})$ sums to the number of parent configurations, not 1.
+</div>
+
+## Recitation workout: variable elimination bookkeeping
+
+### The puzzle
+
+Recitation 10 asks variable-elimination questions in a style that's easy to get wrong under time pressure: "What factors do you start with? Which factors do you join to eliminate $B$? What probability does the new factor represent? How big is it? Which order is cheapest? If the evidence changes, which steps must be redone?" These are bookkeeping questions. The trick is to track, for every factor, two things: its *free* variables (which set its size) and which *evidence* went into it (which tells you what to redo).
+
+### The code
+
+First the numeric problem. The net is $A \to B$, $A \to C$, $B \to D$, $B \to E$, with $P(+a) = 0.25$; $P(+b \mid +a) = 0.5$, $P(+b\mid -a) = 0.25$; $P(+c \mid +a) = 0.2$, $P(+c \mid -a) = 0.6$; $P(+d\mid +b) = 0.6$, $P(+d \mid -b) = 0.8$; $P(+e \mid +b) = 0.25$, $P(+e\mid -b) = 0.1$.
+
+```python
+from itertools import permutations
+
+R10 = [cpt("A", [], {(): 0.25}),
+       cpt("B", ["A"], {("+a",): 0.5, ("-a",): 0.25}),
+       cpt("C", ["A"], {("+a",): 0.2, ("-a",): 0.6}),
+       cpt("D", ["B"], {("+b",): 0.6, ("-b",): 0.8}),
+       cpt("E", ["B"], {("+b",): 0.25, ("-b",): 0.1})]
+print(f"(a) P(+b|+a) = 0.5,  P(+a,+b) = {0.25 * 0.5}, "
+      f" P(+a|+b) = {ask(R10, 'A', {'B': '+b'}):.4f}")
+print("(b) P(E | +c), eliminating B first:")
+res, _ = variable_elimination(R10, "E", {"C": "+c"}, ["B", "D", "A"], verbose=True)
+print("    P(+e | +c) =", round(res.table[("+e",)], 4))
+print("(b-v) P(A | -c): largest new factor for every elimination order")
+for order in permutations("BDE"):
+    _, largest = variable_elimination(R10, "A", {"C": "-c"}, list(order))
+    print(f"    order {''.join(order)}: {largest} variable(s) -> {2 ** largest} entries")
+```
+
+```text
+(a) P(+b|+a) = 0.5,  P(+a,+b) = 0.125,  P(+a|+b) = 0.4000
+(b) P(E | +c), eliminating B first:
+  eliminate B: joined 3 factors over ('A', 'B', 'D', 'E') -> new factor over ('A', 'D', 'E')
+  eliminate D: joined 1 factors over ('A', 'D', 'E') -> new factor over ('A', 'E')
+  eliminate A: joined 3 factors over ('A', 'E') -> new factor over ('E',)
+    P(+e | +c) = 0.1412
+(b-v) P(A | -c): largest new factor for every elimination order
+    order BDE: 3 variable(s) -> 8 entries
+    order BED: 3 variable(s) -> 8 entries
+    order DBE: 2 variable(s) -> 4 entries
+    order DEB: 1 variable(s) -> 2 entries
+    order EBD: 2 variable(s) -> 4 entries
+    order EDB: 1 variable(s) -> 2 entries
+```
+
+Part (a) is the warm-up: read $P(+b \mid +a)$ off the table, multiply by $P(+a)$ for the joint, and normalize over $a$ for $P(+a \mid +b) = 0.125 / (0.125 + 0.1875) = 0.4$.
+
+Part (b) is the bookkeeping. With evidence $+c$, the starting factors are $P(A)$, $P(B\mid A)$, $P(+c \mid A)$, $P(D \mid B)$, $P(E \mid B)$; the evidence just turns $P(C\mid A)$ into a two-entry factor over $A$. To eliminate $B$, gather *every* factor that mentions $B$, and the trace shows three of them: $P(B\mid A)$, $P(D\mid B)$, $P(E \mid B)$. Their product summed over $B$,
+
+$$f(A, D, E) = \sum_b P(b \mid A)\,P(D \mid b)\,P(E \mid b),$$
+
+is a factor over three variables, $2^3 = 8$ entries, and it means $P(D, E \mid A)$. That's the answer to "what probability does the new factor correspond to." (Not every intermediate factor has such a clean meaning, but this one does: it's the chain rule plus a sum.)
+
+For $P(A \mid -c)$ the code tries all six orders. Eliminating $D$ or $E$ first is nearly free: each is a leaf with no evidence, so summing it out of its own CPT gives a factor of all ones over $B$. Then eliminating $B$ produces a factor over $A$ alone. Any order that eliminates $B$ before both leaves are gone drags the remaining leaves into the new factor: $f(A, E)$ or $f(A, D)$ if one leaf is left, $f(A, D, E)$ if both are. So the best orders are $D, E, B$ and $E, D, B$, as the key says. And the very last step, "once you have $f(A, -c)$, how do you get $P(+a \mid -c)$?", is always the same: normalize, $f(+a,-c)/(f(+a,-c) + f(-a,-c))$.
+
+The other two VE problems in Recitation 10 have no numbers, only a graph. So let's write a VE that tracks only *scopes*: each factor is a set of free variables plus a set of evidence variables it has absorbed. That's all you need for sizes and for "what must be redone."
+
+```python
+def ve_scopes(factors, order, show=True):
+    """Simulate VE on scopes. factors: list of (free vars, evidence vars absorbed).
+    Returns the largest number of entries in any factor created (binary variables)."""
+    fs = [(frozenset(f), frozenset(e)) for f, e in factors]
+    largest = 0
+    for h in order:
+        used = [f for f in fs if h in f[0]]
+        new = (frozenset().union(*(f[0] for f in used)) - {h},
+               frozenset().union(*(f[1] for f in used)))
+        fs = [f for f in fs if h not in f[0]] + [new]
+        largest = max(largest, 2 ** len(new[0]))
+        if show:
+            name = lambda f: ("f(" + ",".join(sorted(f[0])) + ")"
+                              + (" [uses evidence " + ",".join(sorted(f[1])) + "]" if f[1] else ""))
+            print(f"  eliminate {h}: join {', '.join(name(f) for f in used)}  ->  {name(new)}")
+    return largest
+
+# Recitation 10, problem 4: B -> A <- D, A -> C, C -> E, B -> E.  Query P(B | +e).
+P4 = [("ABD", ""), ("B", ""), ("CA", ""), ("D", ""), ("BC", "E")]
+print("Pacman's order A, D, C:")
+base = ve_scopes(P4, "ADC")
+for order in ["ACD", "CAD", "CDA", "DAC", "DCA"]:
+    size = ve_scopes(P4, order, show=False)
+    print(f"  order {order}: largest factor {size} entries" + ("  (better)" if size < base else ""))
+g_p4 = make_graph([("B", "A"), ("D", "A"), ("A", "C"), ("C", "E"), ("B", "E")])
+check(g_p4, "D", "E", ["C"])
+```
+
+```text
+Pacman's order A, D, C:
+  eliminate A: join f(A,B,D), f(A,C)  ->  f(B,C,D)
+  eliminate D: join f(D), f(B,C,D)  ->  f(B,C)
+  eliminate C: join f(B,C) [uses evidence E], f(B,C)  ->  f(B) [uses evidence E]
+  order ACD: largest factor 8 entries
+  order CAD: largest factor 4 entries  (better)
+  order CDA: largest factor 4 entries  (better)
+  order DAC: largest factor 4 entries  (better)
+  order DCA: largest factor 4 entries  (better)
+  D _|_ E | C    : NOT guaranteed, active path D-A-B-E
+```
+
+Eliminating $A$ first is the expensive move: $A$ appears in both $P(A \mid B, D)$ and $P(C\mid A)$, so it glues $B$, $C$, $D$ into one 8-entry factor. Any order that eliminates $C$ or $D$ first keeps every factor at 4 entries or fewer. So all four orders starting with $C$ or $D$ beat Pacman's, and $A, C, D$ doesn't. The rule of thumb: eliminate first the variable whose factors mention the fewest *other* variables.
+
+The d-separation line answers part (a). $D \perp E \mid C$ is false, and the active path is $D \to A \leftarrow B \to E$. Here's another correction to the official reasoning: it says "$C$ is an observed common effect of $D$ and $B$." It isn't. The common effect of $D$ and $B$ is $A$. What opens that collider is that $C$ is a *descendant* of $A$ ($A \to C$) and $C$ is observed. The conclusion is right; the reason is the descendant rule. (The other path, $D \to A \to C \to E$, is blocked at $C$, as the key says.)
+
+Part (b) of that problem asks for the inference-by-enumeration formula for $P(+b \mid +e)$. Plug the evidence into the joint and sum out everything else: the numerator fixes $+b$ and $+e$ and sums over $a, c, d$; the denominator fixes only $+e$ and sums over $a, b, c, d$:
+
+$$P(+b \mid +e) = \frac{\sum_{a,c,d} P(a\mid +b, d)\,P(+b)\,P(c\mid a)\,P(d)\,P(+e\mid +b, c)}{\sum_{a,b,c,d} P(a\mid b, d)\,P(b)\,P(c\mid a)\,P(d)\,P(+e\mid b, c)}.$$
+
+Every CPT appears in every term. The distractor options drop $P(d)$, replace $P(+e\mid b,c)$ with $P(+e)$, or use $-e$. Any summand that isn't a full product of all five CPTs is wrong.
+
+Finally, "Pac Pong": $W \to M$, $W \to V$, $T \to V$, $T \to L$, $M \to C$, $V \to C$, $R \to C$. Query $P(C \mid +w, -t)$, elimination order $L, M, R, V$.
+
+```python
+PONG = [("", "W"), ("", "T"), ("M", "W"), ("V", "WT"), ("L", "T"), ("R", ""), ("CRMV", "")]
+print("P(C | +w, -t), order L, M, R, V:")
+ve_scopes(PONG, "LMRV")
+g_pong = make_graph([("W", "M"), ("W", "V"), ("T", "V"), ("T", "L"),
+                     ("M", "C"), ("V", "C"), ("R", "C")])
+check(g_pong, "L", "C", ["W", "T"])
+```
+
+```text
+P(C | +w, -t), order L, M, R, V:
+  eliminate L: join f(L) [uses evidence T]  ->  f() [uses evidence T]
+  eliminate M: join f(M) [uses evidence W], f(C,M,R,V)  ->  f(C,R,V) [uses evidence W]
+  eliminate R: join f(R), f(C,R,V) [uses evidence W]  ->  f(C,V) [uses evidence W]
+  eliminate V: join f(V) [uses evidence T,W], f(C,V) [uses evidence W]  ->  f(C) [uses evidence T,W]
+  L _|_ C | W,T  : independent
+```
+
+Read the trace like a ledger. Eliminating $L$ uses only $P(L \mid -t)$, and summing a conditional over its own child gives 1 for every parent value: a constant, so you can drop it. Eliminating $M$ joins $P(M \mid +w)$ and $P(C \mid R, M, V)$ and leaves $f(C, R, V)$, which the recitation writes as $f(R, +w, V, C)$ because the $+w$ went into it. What's left alongside it are the factors never touched: $P(+w)$, $P(-t)$, $P(V \mid +w, -t)$, and $P(R)$. That answers parts (a) and (b).
+
+Part (d) asks why Pacman could have skipped $L$ entirely. The d-separation line says it: $L \perp C \mid W, T$, because $L$'s only link to the rest of the graph is through the observed $T$. A hidden variable that's independent of the query given the evidence is irrelevant, and its factor always sums to one. (A sharper version of the same rule: a hidden leaf with no evidence at or below it can always be pruned before you start.)
+
+Part (c) asks why VE beats enumeration. Enumeration's single factor is the full joint, the largest factor possible. VE's factors are never bigger than that, and usually much smaller. But "never bigger" isn't "always strictly smaller": with a bad order on a bad graph, VE can build the whole joint too.
+
+And part (f): the evidence was really $+t$, not $-t$. Which elimination steps must be redone? Look at the "[uses evidence]" tags. The $M$ and $R$ steps never touched $T$, so they stand. The $V$ step absorbed $P(V \mid +w, -t)$, so it must be redone. The $L$ step technically used $P(L\mid -t)$ too, but its result is the constant 1 either way, which is why the recitation's answer list doesn't include it. Sampling has its own version of this question; see the next chapter.
+
+<div class="algo" markdown="1">
+**Algorithm card — VE bookkeeping**
+
+1. **Initial factors:** every CPT, with evidence values plugged in (an evidence variable is not a dimension).
+2. **Eliminate $H$:** join *all* factors whose free variables include $H$; sum out $H$. New factor's free variables = union minus $H$.
+3. **Size:** $\prod$ of domain sizes of the free variables. Cost of an order = largest factor it creates.
+4. **Good orders:** eliminate first the variable whose factors touch the fewest other variables (leaves before hubs).
+5. **Finish:** join what's left (all over the query) and normalize: $P(q \mid e) = f(q, e)/\sum_{q'} f(q', e)$.
+6. **Evidence changes:** redo only the steps whose joined factors contained a CPT mentioning the changed variable.
+
+Hidden leaves with no evidence below them sum to all-ones factors: prune them up front.
+</div>
+
+<div class="trap" markdown="1">
+**Watch out (exam traps)**
+
+- When eliminating $H$, gather *every* factor that mentions $H$, not just its own CPT.
+- The size of $P(+c \mid A)$ is 2, not 4: evidence variables don't count.
+- The query and evidence variables never go in the elimination order.
+- VE's factors are at most as large as enumeration's joint; in the worst case they're equal. "VE is always strictly better" is false.
+</div>
+
 ## The whole chapter on one napkin
 
 - A joint distribution answers everything; **select, sum out, normalize** is all of inference. But it has $d^n$ entries.
@@ -743,3 +1301,4 @@ Every node is independent of its non-descendants given its parents, and independ
 - VE cost = size of the **largest factor**, which depends on the **elimination order**. Linear for polytrees, NP-hard in general.
 - **d-separation**: chains and forks are blocked by observing the middle; **v-structures are opened** by observing the middle or any descendant. One blocked triple blocks a path; no active paths means guaranteed independence.
 - Alarm net: $P(+b \mid +j,+m) \approx 0.284$; explaining away drops $P(+b\mid+a)\approx 0.37$ to $P(+b\mid +a,+e) \approx 0.003$.
+- Exam bookkeeping: CPT size = $|X|\prod|\text{parents}|$, and its entries sum to the number of parent configurations. A missing arrow is a claim; an extra arrow is just caution; a cycle is illegal. To eliminate $H$, join *every* factor mentioning $H$; if the evidence changes, redo only the steps whose factors touched it.

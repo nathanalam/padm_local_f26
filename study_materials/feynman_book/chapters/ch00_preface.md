@@ -23,6 +23,8 @@ The course asks one question over and over: *how should an agent decide what to 
 - **Chapters 8–9: actions have random outcomes.** If you know the odds, you solve an **MDP**. If you don't, you **learn** them by trial and error: **reinforcement learning**.
 - **Chapters 10–12: you can't even see the state.** You reason with **probability**: **Bayes' nets** for static beliefs, **sampling** when exact math is too expensive, **HMMs and particle filters** when things change over time.
 - **Chapters 13–16: you have to learn the model from data.** **Naive Bayes**, **perceptrons**, **logistic regression**, and **neural networks**.
+- **Chapter 17: the pattern behind everything** (sum versus max).
+- **Chapters 18–21: final prep.** The Fall 2024 final and the practice final, every problem solved in code and then by hand, and a last chapter on how to spend the exam itself. The recitation problems are worked inside the chapters they belong to, in the sections titled "Recitation workout".
 
 Watch for one pattern. Almost every algorithm in the course is either a **sum** (an average over what might happen) or a **max** (a choice of what to do), and many come in pairs that differ only by that one word: expectimax and minimax, policy evaluation and value iteration, the forward algorithm and Viterbi, TD learning and Q-learning. Once you see the pairs, there's a lot less to memorize than you thought.
 

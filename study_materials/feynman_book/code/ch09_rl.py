@@ -332,3 +332,133 @@ for n, goal, pits in [(5, (4, 4), {(2, 2), (3, 1)}), (12, (0, 11), {(3, 3), (5, 
     ok, total = success_rate(w, n, goal, pits)
     print(f"{n}x{n} grid: greedy policy reaches the goal from {ok}/{total} start cells "
           f"(a Q-table would need {4 * total} entries; we have {len(w)} weights)")
+
+
+# ---- block 9 ----
+# Recitation 7, Problem 3. A plus-shaped grid: A above C, E below, B left, D right.
+STREAM = [("B", "East", "C", 2), ("C", "East", "A", 1), ("A", "South", "C", 2), ("C", "East", "D", 4),
+          ("D", "West", "C", 2), ("C", "East", "D", 4), ("D", "West", "C", 2), ("C", "East", "E", 1),
+          ("E", "East", "C", 1)]
+
+T_r7, R_r7 = learn_model([STREAM])           # the counting code from 9.1, unchanged
+for key in sorted(T_r7):
+    print(f"T{key} = {T_r7[key]:.2f}   R = {R_r7[key]:g}")
+
+def every_visit_mc(episodes, gamma):
+    """Every visit to s contributes its return-to-the-end. Walk backwards: G_t = r_t + gamma*G_{t+1}."""
+    returns = defaultdict(list)
+    for ep in episodes:
+        G = 0.0
+        for s, a, s2, r in reversed(ep):
+            G = r + gamma * G
+            returns[s].append(G)
+    return {s: sum(g) / len(g) for s, g in returns.items()}
+
+print("every-visit MC:", {s: round(v, 2) for s, v in sorted(every_visit_mc([STREAM], 1.0).items())})
+print("first-visit MC:", {s: round(v, 2) for s, v in sorted(direct_evaluation([STREAM], 1.0).items())})
+
+# Part (c): TD on a second, shorter stream, gamma = 1, alpha = 0.5, printing V after every step.
+V_r7 = defaultdict(float)
+for step in [("B", "East", "C", 2), ("C", "South", "E", 4), ("C", "East", "A", 6), ("B", "East", "C", 2)]:
+    td_learning([[step]], 1.0, 0.5, V_r7)     # one transition = one update
+    print(f"after {step}:", {s: V_r7[s] for s in "ABCDE"})
+
+
+# ---- block 10 ----
+def sample_weights(n_samples, k, alpha):
+    """How much each sample counts in V(s) at the end (starting from V = 0).
+    Sequential TD updates once per sample; batched TD updates once per k samples with their mean."""
+    eye = np.eye(n_samples)
+    seq = np.zeros(n_samples)
+    for i in range(n_samples):
+        seq = (1 - alpha) * seq + alpha * eye[i]
+    bat = np.zeros(n_samples)
+    for start in range(0, n_samples, k):
+        bat = (1 - alpha) * bat + alpha * eye[start:start + k].mean(axis=0)
+    return seq, bat
+
+seq_w, bat_w = sample_weights(n_samples=4, k=2, alpha=0.5)
+print("weight of samples 1..4, sequential TD:", seq_w)
+print("weight of samples 1..4, batched (k=2):", bat_w)
+
+
+# ---- block 11 ----
+def q_replay(transitions, actions, gamma, alpha, Q=None, show=True):
+    """Tabular Q-learning on a fixed list of (s, a, s', r). Prints each update if show=True."""
+    Q = defaultdict(float) if Q is None else Q
+    for s, a, s2, r in transitions:
+        sample = r + gamma * max(Q[(s2, b)] for b in actions)     # max over ALL actions at s'
+        Q[(s, a)] = (1 - alpha) * Q[(s, a)] + alpha * sample
+        if show:
+            print(f"  ({s}, {a}, {s2}, {r:+g}):  Q({s},{a}) = {Q[(s, a)]:g}")
+    return Q
+
+print("Recitation 7, Problem 4 (alpha = 1, gamma = 0.9):")
+Q4 = q_replay([("A", "Move", "B", 0), ("B", "Move", "C", 0), ("C", "Move", "A", 1),
+               ("A", "Move", "B", 0), ("B", "Move", "C", 0)], ["Move", "Stay"], 0.9, 1.0)
+print(" continue with two more samples:")
+q_replay([("A", "Move", "B", 0), ("B", "Move", "D", 0)], ["Move", "Stay"], 0.9, 1.0, Q4)
+
+Q6 = q_replay([("A", "Go", "B", 2), ("C", "Stop", "A", 0), ("B", "Stop", "A", -2),
+               ("B", "Go", "C", -6), ("C", "Go", "A", 2), ("A", "Go", "A", -2)],
+              ["Stop", "Go"], 1.0, 0.5, show=False)
+print("Recitation 7, Problem 6(a):", f"Q(C,Stop) = {Q6[('C', 'Stop')]:g}, Q(C,Go) = {Q6[('C', 'Go')]:g}")
+
+
+# ---- block 12 ----
+# Recitation 7, Problem 5: states A, B, C, X; actions -> and <-; one episode repeated forever.
+EPISODE_R7P5 = [("A", "->", "B", 0), ("B", "->", "C", 0), ("C", "<-", "B", 0), ("B", "<-", "A", 0),
+                ("A", "->", "B", 0), ("B", "->", "A", 0), ("A", "->", "B", 0), ("B", "->", "C", 0),
+                ("C", "->", "X", 1)]
+T_p5, R_p5 = learn_model([EPISODE_R7P5])
+print(f"T_hat(B,->,C) = {T_p5[('B', '->', 'C')]:.3f}   R_hat(C,->,X) = {R_p5[('C', '->', 'X')]:g}")
+
+Q_p5, first_nonzero = defaultdict(float), {}
+for it in range(1, 28):                                   # iteration numbers 1..27, as in the table
+    s, a, s2, r = EPISODE_R7P5[(it - 1) % 9]
+    q_replay([(s, a, s2, r)], ["->", "<-"], 0.9, 0.5, Q_p5, show=False)
+    if Q_p5[(s, a)] != 0 and (s, a) not in first_nonzero:
+        first_nonzero[(s, a)] = it
+print("first iteration each Q(s,a) is nonzero:", first_nonzero)
+
+
+# ---- block 13 ----
+def linear_q(w, f):
+    return sum(w[k] * f[k] for k in f)
+
+def linear_q_update(w, f_sa, r, next_feature_list, gamma, alpha):
+    """One approximate Q-learning step. Returns (new weights, difference, sample)."""
+    future = max((linear_q(w, f) for f in next_feature_list), default=0.0)
+    sample = r + gamma * future
+    diff = sample - linear_q(w, f_sa)
+    return {k: w[k] + alpha * diff * f_sa.get(k, 0.0) for k in w}, diff, sample
+
+# Recitation 7, Problem 6(b): f1 = 1, f2 = +1 for Go, -1 for Stop. gamma = 1, alpha = 0.5.
+feat_gs = {"Go": {"f1": 1, "f2": 1}, "Stop": {"f1": 1, "f2": -1}}   # same features in every state
+w_r7 = {"f1": 0.0, "f2": 0.0}
+for s, a, s2, r in [("A", "Go", "B", 4), ("B", "Stop", "A", 0)]:
+    w_r7, diff, _ = linear_q_update(w_r7, feat_gs[a], r, feat_gs.values(), 1.0, 0.5)
+    print(f"R7 6(b) after ({s},{a},{s2},{r}): difference = {diff:g}, weights = {w_r7}")
+
+# Recitation 8, Problem 3: features read off the Pacman board.
+F_s = {"up": {"g": 2, "p": 3}, "left": {"g": 4, "p": 1}, "right": {"g": 4, "p": 1}, "stay": {"g": 4, "p": 1}}
+F_s2 = {"down": {"g": 2, "p": 0}, "stay": {"g": 0, "p": 0}}
+w_r8 = {"g": -10.0, "p": 100.0}
+print("R8 Q(s,.) before:", {a: linear_q(w_r8, f) for a, f in F_s.items()})
+w_new, diff, sample = linear_q_update(w_r8, F_s["up"], 250, F_s2.values(), gamma=0.5, alpha=0.5)
+print(f"R8 sample = {sample:g}, difference = {diff:g}, "
+      f"tabular-style Q(s,up) = {linear_q(w_r8, F_s['up']) + 0.5 * diff:g}")
+print("R8 new weights:", w_new)
+print("R8 Q(s,.) after: ", {a: linear_q(w_new, f) for a, f in F_s.items()})
+
+
+# ---- block 14 ----
+candidates = {"exp(-n)*u": lambda u, n: np.exp(-n) * u, "1/n": lambda u, n: 1 / n,
+              "u*n": lambda u, n: u * n, "u+n": lambda u, n: u + n, "u+10/n": lambda u, n: u + 10 / n}
+print("f(u,n)       f(u,1) vs f(u,10), which looks better?")
+for name, f in candidates.items():
+    verdicts = []
+    for u in (5.0, -5.0):
+        rare, common = f(u, 1), f(u, 10)
+        verdicts.append(f"u={u:+g}: {rare:7.3f} vs {common:7.3f} -> {'rare' if rare > common else 'common'}")
+    print(f"{name:10s}  " + "  |  ".join(verdicts))
