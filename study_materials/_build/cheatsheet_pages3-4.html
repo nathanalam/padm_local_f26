@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>16.410 Final Cheat Sheet (pages 3-4)</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<style>
+@page { size: Letter; margin: 0.28in 0.3in; }
+* { box-sizing: border-box; }
+body { margin:0; font-family: "Segoe UI", "Source Sans Pro", Calibri, sans-serif; font-size: 7.4pt; line-height: 1.22; color:#111; }
+.page { width: 100%; height: 10.42in; display:flex; flex-direction:column; break-after: page; overflow:hidden; }
+.page:last-child { break-after: auto; }
+.hdr { display:flex; justify-content:space-between; font-weight:700; font-size:8pt; border-bottom:1.2px solid #222; padding-bottom:1.5px; margin-bottom:3px; }
+.cols { column-count:3; column-gap:9px; column-fill:auto; height:10.08in; }
+h2 { font-size:7.4pt; margin:3px 0 2px; padding:1.5px 4px; color:#1b2a6b; letter-spacing:.2px; break-after:avoid; }
+h2.c1 { background:#dfe6fb; } h2.c2 { background:#d8f3ee; } h2.c3 { background:#fde9d6; } h2.c4 { background:#ece2fb; } h2.c5{background:#fbe1e6;} h2.c6{background:#e3f3d8;}
+h3 { font-size:6.8pt; margin:3px 0 1px; break-after:avoid; }
+p { margin:1px 0 2px; }
+ul { margin:1px 0 2px; padding-left:9px; } li { margin:0 0 1px; }
+table { border-collapse:collapse; width:100%; margin:2px 0 3px; font-size:6.2pt; break-inside:avoid; }
+td, th { border:0.6px solid #aab; padding:0.8px 2.5px; vertical-align:top; text-align:left; }
+th { background:#eef0f6; }
+.ex { color:#c2410c; font-weight:700; }
+.warn { background:#fde8e8; border-left:2.5px solid #d33; padding:1.5px 3px; margin:2px 0; break-inside:avoid; }
+pre { background:#f3f4f7; border:0.6px solid #ccd; font-family: Consolas, "Courier New", monospace; font-size:5.9pt; line-height:1.18; padding:2px 3px; margin:2px 0 3px; white-space:pre-wrap; break-inside:avoid; }
+pre b { color:#1d4ed8; }
+.katex { font-size: 1.0em; }
+.katex-display { margin: 1px 0 !important; }
+b { font-weight:700; }
+</style></head><body>
+
+<!-- ======================= PAGE 3 ======================= -->
+<div class="page">
+<div class="hdr"><span>16.410/413 FINAL: RL · PROBABILITY · BAYES' NETS · EXACT &amp; APPROXIMATE INFERENCE</span><span>Page 3/4</span></div>
+<div class="cols">
+
+<h2 class="c1">9 · REINFORCEMENT LEARNING</h2>
+<p>Still an MDP $\langle S,A,T,R,\gamma\rangle$, but <b>T and R are unknown</b>: the agent must act to learn. Big idea: replace the average over $T$ with <b>sample outcomes</b>.</p>
+<table><tr><th>Setting</th><th>Goal</th><th>Technique</th></tr>
+<tr><td rowspan="2">Known MDP (offline)</td><td>$V^*,Q^*,\pi^*$</td><td>Value / policy iteration</td></tr>
+<tr><td>Evaluate fixed $\pi$</td><td>Policy evaluation</td></tr>
+<tr><td rowspan="2">Unknown, model-based</td><td>$V^*,Q^*,\pi^*$</td><td>VI/PI on learned $\hat T,\hat R$</td></tr>
+<tr><td>Evaluate $\pi$</td><td>PE on learned MDP</td></tr>
+<tr><td rowspan="2">Unknown, model-free</td><td>$Q^*,\pi^*$</td><td>Q-learning</td></tr>
+<tr><td>Evaluate $\pi$</td><td>Direct eval / TD learning</td></tr></table>
+<p><b>Model-based:</b> count $\hat T(s,a,s')=\frac{N(s,a,s')}{N(s,a)}$, record $\hat R(s,a,s')$, then solve with VI. Converges if every $(s,a)$ is tried enough.</p>
+<p><b>Direct evaluation</b> (passive): run $\pi$; $V^\pi(s)$ = average of the <i>observed discounted returns</i> from every visit to $s$. Easy, needs no T/R, eventually correct, but <b>wastes information</b>: ignores how states connect (Bellman), so each state is learned separately and it needs many episodes.</p>
+<p><b>TD learning</b> (passive, model-free) on each transition $(s,\pi(s),s',r)$:</p>
+$$\text{sample}=r+\gamma V^\pi(s')$$
+$$V^\pi(s)\leftarrow(1-\alpha)V^\pi(s)+\alpha\,\text{sample}$$
+<p>$= V(s)+\alpha[\text{sample}-V(s)]$: an exponential moving average, so recent samples count more and old (wrong) values fade. TD learns $V^\pi$ but you <b>cannot extract a policy</b> from $V$ without $T,R$, so learn $Q$ instead.</p>
+<p><b>Q-learning</b> (active, off-policy) on each $(s,a,s',r)$:</p>
+$$Q(s,a)\leftarrow(1-\alpha)Q(s,a)+\alpha\big[r+\gamma\max_{a'}Q(s',a')\big]$$
+<p>Converges to $Q^*$ <b>even while acting suboptimally</b> (off-policy), provided it explores enough and $\alpha$ eventually becomes small but doesn't shrink too fast ($\sum\alpha_t=\infty,\ \sum\alpha_t^2<\infty$). Policy: $\pi(s)=\arg\max_a Q(s,a)$. In the limit, it does not matter how you choose actions.</p>
+<p><b>Exploration.</b> <i>ε-greedy</i>: with prob. ε act randomly, else greedily. It keeps thrashing once learning is done, so decay ε. <i>Exploration function</i>: optimistic utility $f(u,n)=u+k/n$ (n = visit count) used in the target:</p>
+$$Q(s,a)\leftarrow_\alpha r+\gamma\max_{a'}f\big(Q(s',a'),N(s',a')\big)$$
+<p>It propagates optimism back to states that lead to unexplored ones, and stops exploring once badness is established. <b>Regret</b> = total reward lost vs. optimal <i>during learning</i>. Both methods end up optimal, but random exploration has higher regret.</p>
+<p><b>Approximate Q-learning</b> (huge S): features $f_i(s,a)$, $Q(s,a)=\sum_i w_if_i(s,a)$.</p>
+$$\text{diff}=\big[r+\gamma\max_{a'}Q(s',a')\big]-Q(s,a)$$
+$$w_i\leftarrow w_i+\alpha\,\text{diff}\,f_i(s,a)$$
+<p>(Exact: $Q(s,a)\leftarrow Q(s,a)+\alpha\,\text{diff}$.) This "blames" the active features: it is online least squares (a gradient step on $\tfrac12\text{diff}^2$). Generalizes across states, but states sharing features get the same value even if they differ.</p>
+<p><b>Case studies.</b> <i>Atari (DQN)</i>: s = screen image, 18 actions, approx. Q-learning with a neural net + ε-greedy. <i>Locomotion</i>: continuous actions make $\max_a Q$ hard → policy search; learn in a simulator, then deploy (sim-to-real). <i>Language assistants (RLHF)</i>: s = words so far, a = next word (~100k actions), T trivial (append the word), R unknown → humans rate completions → learn a reward model $\hat R$ (model-based).</p>
+<p><span class="ex">Exam:</span> TD, γ=1, α=½, V(B)=0, V(C)=8, V(D)=8. Observe (B, east, C, −2): V(B) ← ½·0 + ½(−2+8) = <b>3</b>. Then (C, east, D, −2): V(C) ← ½·8 + ½(−2+8) = <b>7</b>.</p>
+<p><span class="ex">Exam:</span> Q-learning, α=.5, γ=.9, Q(s,a)=2, r=1, $\max_{a'}Q(s',a')=4$: sample = 1+.9·4 = 4.6 → Q ← .5·2 + .5·4.6 = <b>3.3</b>.</p>
+<div class="warn">TD/direct evaluation are <b>on-policy evaluation</b> of a fixed π. Q-learning is <b>off-policy control</b>. A very small α learns too slowly; a large constant α never settles (it keeps chasing noise).</div>
+
+<h2 class="c2">10 · PROBABILITY</h2>
+<p>Marginal $P(x)=\sum_yP(x,y)$. Conditional $P(x|y)=\frac{P(x,y)}{P(y)}$. Product rule $P(x,y)=P(x|y)P(y)$. Chain rule $P(x_1..x_n)=\prod_iP(x_i|x_1..x_{i-1})$. <b>Bayes</b>:</p>
+$$P(x|y)=\frac{P(y|x)P(x)}{P(y)}=\frac{P(y|x)P(x)}{\sum_{x'}P(y|x')P(x')}$$
+<p><b>Normalization trick</b>: select the entries consistent with the evidence, then divide by their sum. <b>Independence</b> $X\perp Y$: $P(x,y)=P(x)P(y)\ \forall x,y$. <b>Conditional independence</b> $X\perp Y\mid Z$: $P(x,y|z)=P(x|z)P(y|z)$ ⟺ $P(x|y,z)=P(x|z)$. Neither one implies the other.</p>
+<p><b>Inference by enumeration</b> for $P(Q|e)$ with hidden $H$: (1) select the entries matching e, (2) sum out H: $P(Q,e)=\sum_hP(Q,h,e)$, (3) normalize. $O(d^n)$ time and space.</p>
+<p><span class="ex">Exam:</span> test with $P(d)=.01$, $P(+|d)=.9$, $P(+|\neg d)=.1$: $P(d|+)=\frac{.009}{.009+.099}=$ <b>.083</b> (base rates dominate).</p>
+<p>Axioms: $0\le P\le1$, $P(\Omega)=1$, $P(A\cup B)=P(A)+P(B)-P(A\cap B)$. $E[X]=\sum_xxP(x)$; expectation is linear.</p>
+
+<h2 class="c3">11 · BAYES' NETS</h2>
+<p>A DAG plus one CPT per node, $P(X|\text{Parents}(X))$:</p>
+$$P(x_1,\dots,x_n)=\prod_iP\big(x_i\mid\text{parents}(X_i)\big)$$
+<p><b>Size</b>: full joint over N Booleans is $2^N$. A BN with ≤k parents per node is $O(N\cdot2^{k+1})$. Each CPT row sums to 1; a node with k Boolean parents has $2^k$ free parameters (Boolean).</p>
+<p><b>Semantics</b>: each node ⊥ its <b>non-descendants</b> given its <b>parents</b>. Each node ⊥ everything else given its <b>Markov blanket</b> (parents, children, children's other parents). A BN with no arcs means absolute independence. Arrows encode <b>conditional independence, not causation</b> (causal nets are usually just sparser and easier to elicit). Not every BN can represent every distribution: missing arcs = assumptions.</p>
+<h3>D-separation (shade the evidence)</h3>
+<table><tr><th>Triple</th><th>Active (dependent) when</th></tr>
+<tr><td>Chain $X\to Y\to Z$</td><td>Y <b>unobserved</b></td></tr>
+<tr><td>Common cause $X\leftarrow Y\to Z$</td><td>Y <b>unobserved</b></td></tr>
+<tr><td>Common effect $X\to Y\leftarrow Z$ (v-structure)</td><td>Y <b>or any descendant</b> of Y <b>observed</b> ("explaining away")</td></tr></table>
+<p>A path is active iff <b>every</b> triple on it is active; one inactive triple blocks it. $X\perp Y\mid E$ is <b>guaranteed</b> iff every undirected path between them is inactive. If some path is active, independence is <i>not guaranteed</i> (the CPTs could still make them independent).</p>
+<p><span class="ex">Exam:</span> Rain→Traffic←Ballgame: R⊥B, but R and B are dependent given T, or given any descendant of T. Low pressure→Rain→Traffic: L⊥T | R.</p>
+
+<h2 class="c4">12 · EXACT INFERENCE: VARIABLE ELIMINATION</h2>
+<p><b>Factors</b> are multi-dimensional tables. Capitals = dimensions; lower-case = selected (fixed). $P(X,Y)$ sums to 1. $P(x,Y)$ sums to $P(x)$. $P(Y|x)$ sums to 1. $P(X|Y)$ sums to $|Y|$. $P(y|X)$ sums to anything.</p>
+<p><b>Join</b>: pointwise product over the union of variables (like a database join). <b>Eliminate</b>: sum a variable out.</p>
+<pre><b>VE</b>(Q, e): factors ← CPTs with evidence selected
+while hidden var H remains:
+    join all factors mentioning H; sum out H
+join remaining factors; normalize → P(Q|e)</pre>
+<p>Enumeration = join everything, then sum. VE = <b>marginalize early</b>, which is just $uwy+uwz+\dots=(u+v)(w+x)(y+z)$. Cost is set by the <b>largest factor created</b>, which depends on elimination order (e.g. $2^n$ vs. 2). Polytrees (no undirected cycles): linear if you eliminate leaves→roots. Exact inference is NP-hard in general.</p>
+<p><b>Alarm net</b> CPTs: $P(b)=.001$, $P(e)=.002$; $P(a|b,e)=.95$, $P(a|b,\neg e)=.94$, $P(a|\neg b,e)=.29$, $P(a|\neg b,\neg e)=.001$; $P(j|a)=.9$, $P(j|\neg a)=.05$; $P(m|a)=.7$, $P(m|\neg a)=.01$.</p>
+$$P(B|j,m)=\alpha P(B)\sum_eP(e)\sum_aP(a|B,e)P(j|a)P(m|a)$$
+<p>Unnormalized: $(+b: .000592,\ \neg b: .001492)$, so $P(+b|j,m)=.284$. VE: eliminate A first → $f_1(B,E)$, then E → $f_2(B)$, times $P(B)$, normalize.</p>
+<p><span class="ex">Exam:</span> Traffic R→T→L: $P(L)$ = (+l .134, −l .866). Alarm net: $P(+b\mid+j,+m)\approx0.284$ (car-insurance net: enumeration 227M ops vs. VE 221K).</p>
+
+<h2 class="c5">13 · APPROXIMATE INFERENCE: SAMPLING</h2>
+<table><tr><th>Method</th><th>How</th><th>Notes</th></tr>
+<tr><td>Prior</td><td>Sample each var in topological order from $P(x_i|\text{par})$</td><td>Consistent for $P(X)$; $S_{PS}=\prod P(x_i|\text{par})$</td></tr>
+<tr><td>Rejection</td><td>Prior sample; <b>discard</b> samples inconsistent with e</td><td>Consistent; accept rate $=P(e)$, so terrible for rare evidence</td></tr>
+<tr><td>Likelihood weighting</td><td><b>Fix</b> evidence, sample the rest; weight $w=\prod_{E_i}P(e_i|\text{par}(E_i))$</td><td>Consistent; evidence only shapes <i>downstream</i> vars; upstream evidence shows up only as small weights</td></tr>
+<tr><td>Gibbs (MCMC)</td><td>Fix e, init the rest randomly; repeatedly resample one non-evidence var from $P(X|\text{Markov blanket})$</td><td>Uses upstream <b>and</b> downstream evidence; burn-in; samples are correlated</td></tr></table>
+$$P(x\mid\text{mb}(X))\propto P(x\mid\text{par}(X))\prod_{C\in\text{children}}P(c\mid\text{par}(C))$$
+<p>Estimate: $\hat P(q|e)=\frac{\sum_{\text{samples with }q}w}{\sum w}$. <b>Adversarial for rejection</b> (PS9): put evidence on a very unlikely value (e.g. a child that is true w.p. $10^{-4}$), so almost every sample is thrown away.</p>
+<p><span class="ex">Exam:</span> LW for $P(B|+j,+m)$ in the alarm net: sample B, E, A from their CPTs; if A=+a, the weight is $P(+j|+a)P(+m|+a)=.9\cdot.7=.63$; if A=−a, the weight is $.05\cdot.01=.0005$. Gibbs step on A: $P(a\mid b,e,j,m)\propto P(a|b,e)P(j|a)P(m|a)$.</p>
+<div class="warn"><b>Exam traps (BN/sampling).</b> Evidence can <i>create</i> dependence (v-structure) as well as remove it. VE's answer doesn't depend on the order, only its cost does. Rejection sampling with no evidence = prior sampling. LW never samples evidence vars, and neither does Gibbs. All four estimators are consistent (exact as N→∞); only Gibbs gives correlated samples.</div>
+
+</div></div>
+
+<!-- ======================= PAGE 4 ======================= -->
+<div class="page">
+<div class="hdr"><span>16.410/413 FINAL: HMMs · PARTICLE FILTERS · NAIVE BAYES · PERCEPTRON · LOGISTIC REG. · NEURAL NETS</span><span>Page 4/4</span></div>
+<div class="cols">
+
+<h2 class="c6">14 · HMMs, FILTERING, PARTICLE FILTERS</h2>
+<p><b>Markov chain</b>: $P(X_1)$, $P(X_t|X_{t-1})$ (stationary). Mini-forward: $P(x_t)=\sum_{x_{t-1}}P(x_t|x_{t-1})P(x_{t-1})$. Stationary dist. $P_\infty(x)=\sum_{x'}P(x|x')P_\infty(x')$, independent of the start for most chains.</p>
+<p><b>HMM</b>: hidden $X_t$, evidence $E_t$; transition $P(X_t|X_{t-1})$, emission $P(E_t|X_t)$.</p>
+$$P(X_{1:T},E_{1:T})=P(X_1)\prod_{t>1}P(X_t|X_{t-1})\prod_tP(E_t|X_t)$$
+<p>Future ⊥ past | present; $E_t$ ⊥ everything else | $X_t$. Belief $B_t(X)=P(X_t|e_{1:t})$.</p>
+<p><b>Forward algorithm (filtering)</b>, $O(|X|^2)$ per step:</p>
+$$\text{Elapse: } B'_{t+1}(x')=\sum_xP(x'|x)B_t(x)$$
+$$\text{Observe: } B_{t+1}(x')\propto P(e_{t+1}|x')\,B'_{t+1}(x')$$
+<p>Elapse spreads (adds uncertainty); observation sharpens. Normalize at the end (or each step).</p>
+<p><b>Viterbi (most likely explanation)</b> $\arg\max_{x_{1:T}}P(x_{1:T}|e_{1:T})$: same recursion with <b>max instead of sum</b>, plus backpointers:</p>
+$$m_t(x_t)=P(e_t|x_t)\max_{x_{t-1}}P(x_t|x_{t-1})\,m_{t-1}(x_{t-1})$$
+<p>Take $\arg\max m_T$, then follow the back-pointers. Use logs (sums of logs) to avoid underflow. Same $O(T|X|^2)$. The most likely <i>sequence</i> ≠ the sequence of individually most likely states.</p>
+<p><span class="ex">Exam:</span> Umbrella HMM: $P(r_t|r_{t-1})=.7$, $P(u|r)=.9$, $P(u|\neg r)=.2$, $B_0(r)=.5$. Day 1 umbrella: $\propto(.45,.10)$ → <b>.818</b>. Elapse: $.818(.7)+.182(.3)=$ <b>.627</b>. Day 2 umbrella: $\propto(.564,.075)$ → <b>.883</b>.</p>
+<p><b>Particle filter</b> (|X| huge or continuous): N particles ≈ belief. (1) <b>Elapse</b>: move each particle by sampling $x'\sim P(X'|x)$ (motion model + noise). (2) <b>Weight</b>: $w=P(e|x')$ (sensor model). (3) <b>Resample</b> N particles with replacement ∝ w (weights reset to 1). Failure mode: all weights ≈0 or particle deprivation (no particle near the truth) → more particles, more motion noise, random injection.</p>
+<p><b>Project 3.</b> <i>Localization</i>: particle = pose $(x,y,\theta)$; motion = odometry + multivariate Gaussian noise; weight = likelihood of landmark readings; resample. Too little noise → particles collapse and lose track. Too much → diffuse. Finer motion steps need the per-step noise scaled down. <i>SLAM (FastSLAM-style)</i>: each particle = a pose <b>and its own landmark map</b>; new landmarks are initialized from the first observation; weight by the likelihood of re-observed landmarks.</p>
+
+<h2 class="c1">15 · ML BASICS + NAIVE BAYES</h2>
+<p>Supervised (labels): classification (discrete y) / regression (real y). RL: rewards only. Unsupervised: structure, clustering. Data split: <b>training</b> (learn parameters) · <b>held-out/validation</b> (tune hyperparameters like k, α, epochs) · <b>test</b> (report once; never peek). Overfitting = great on train, poor on test. Underfitting = poor on both.</p>
+<p><b>Naive Bayes</b>: features are conditionally independent given the label.</p>
+$$P(Y,F_1..F_n)=P(Y)\prod_iP(F_i|Y)$$
+$$\hat y=\arg\max_y\Big[\log P(y)+\sum_i\log P(f_i|y)\Big]$$
+<p>Parameters: $|Y|+n|F||Y|$ (linear in n, versus exponential for the full joint). Bag-of-words: one shared $P(W|Y)$ for every position.</p>
+<p><b>MLE = relative frequency</b>: $P_{ML}(x)=\frac{c(x)}{N}$, $P(f|y)=\frac{c(f,y)}{c(y)}$ (derivation: maximize the log-likelihood, set the derivative to 0).</p>
+<p><b>Laplace (add-k) smoothing</b> (pretend you saw every outcome k extra times):</p>
+$$P_{LAP,k}(x)=\frac{c(x)+k}{N+k|X|},\quad P_{LAP,k}(f|y)=\frac{c(f,y)+k}{c(y)+k|F|}$$
+<p>k=0 → MLE. k→∞ → uniform. k = prior strength (Dirichlet). Unsmoothed: one unseen word gives P=0, so odds ratios become ∞/0 and memorize the training set. <b>Odds ratio</b> $P(w|\text{spam})/P(w|\text{ham})$ ranks indicative words.</p>
+<p><span class="ex">Exam:</span> 4 spam emails, "free" appears 0/1/2 times in 1/2/1 of them → $P(F=0|s)=.25$, $P(F=1|s)=.5$, $P(F=2|s)=.25$.</p>
+
+<h2 class="c2">16 · PERCEPTRON (LINEAR CLASSIFIERS)</h2>
+<p>Activation $w\cdot f(x)$; $\hat y=+1$ if $\ge0$ else $-1$. w is the <b>normal</b> to the decision hyperplane. Add a constant BIAS feature (=1) to shift the boundary. $a\cdot b=|a||b|\cos\theta$.</p>
+<pre><b>Binary</b>: w ← 0; for each (f, y*):
+  y ← sign(w·f); if y ≠ y*: w ← w + y*·f
+<b>Multiclass</b>: ŷ = argmax_y w_y·f; if wrong:
+  w_ŷ ← w_ŷ − f;  w_y* ← w_y* + f</pre>
+<p>Why it works: after a mistake on true −1, $(w-f)\cdot f=w\cdot f-|f|^2$ (the score drops). <b>Separable</b> data (margin δ, $|f|\le R$) → converges, with mistakes $\le R^2/\delta^2$. <b>Non-separable</b> → weights thrash (fix: <b>averaged perceptron</b>). Finds a "barely" separating line (poor generalization, a motivation for margins/SVMs). Overtraining: held-out accuracy rises, then falls (stop early). Binary = multiclass with the negative class's weights fixed at 0.</p>
+
+<h2 class="c3">17 · LOGISTIC REGRESSION & OPTIMIZATION</h2>
+<p>Turn the score into a probability with the sigmoid $\sigma(z)=\frac1{1+e^{-z}}$; $\sigma(-z)=1-\sigma(z)$, $\sigma'=\sigma(1-\sigma)$.</p>
+$$P(y{=}{+}1|x;w)=\sigma(w\cdot f(x))=\frac{1}{1+e^{-w\cdot f(x)}}$$
+$$\text{softmax: }P(y|x;w)=\frac{e^{w_y\cdot f(x)}}{\sum_{y'}e^{w_{y'}\cdot f(x)}}$$
+<p><b>MLE</b>: $\max_w ll(w)=\sum_i\log P(y^{(i)}|x^{(i)};w)$ ⟺ minimize <b>log loss / cross-entropy</b> $-ll$. It is concave, so there are no bad local optima, but there is no closed form. Separable data → $|w|\to\infty$ unless you regularize.</p>
+<p>Gradients (labels $y\in\{0,1\}$): $\nabla_w ll=\sum_i\big(y^{(i)}-\sigma(w\cdot f^{(i)})\big)f^{(i)}$. Softmax: $\nabla_{w_y}ll=\sum_i f^{(i)}\big(\mathbf 1[y^{(i)}{=}y]-P(y|x^{(i)})\big)$.</p>
+<pre><b>Gradient ascent</b>: w ← w + α ∇ll(w)   (descent: w ← w − α ∇loss)
+batch: all data · stochastic: one example · mini-batch: B examples</pre>
+<p><b>Learning rate α</b>: too small → slow; too large → oscillates or diverges (loss goes up); decay it over time. Gradient = direction of steepest ascent. Check gradients with finite differences.</p>
+<p><span class="ex">Exam:</span> w=[−3,4,2], x=[1,2,0]: w·x=5 → $\sigma(5)=.9933$. Multiclass $w_1{=}[-3,4,2],w_2{=}[2,2,7],w_3{=}[0,-1,0]$: scores 5, 6, −2 → softmax .2689, .7310, .0002 (pick class 2).</p>
+<p>Perceptron = hard step and updates only on mistakes. Logistic = soft σ and every example pushes ∝ $(y-\sigma)$. Among separating boundaries, logistic prefers the one with the widest probabilistic margin.</p>
+
+<h2 class="c4">18 · NEURAL NETWORKS</h2>
+<p>Linear models can't do XOR. Stack layers: $h=g(W_1x+b_1)$, $\hat y=\text{softmax}(W_2h+b_2)$, with nonlinearity g = ReLU $\max(0,z)$, sigmoid, or tanh (without g the stack collapses to one linear map). The last layer is logistic regression on <b>learned features</b>. Universal approximation: one wide enough hidden layer can fit any continuous function.</p>
+<p><b>Backprop</b> = the chain rule, applied from the output backward, reusing intermediate values. For softmax + cross-entropy, $\partial L/\partial z_{out}=\hat y-y$. Then $\partial L/\partial W=\delta\,h^\top$, $\delta_{prev}=(W^\top\delta)\odot g'(z)$. Train with (mini-batch) SGD or Adam. The loss is non-convex, so initialization matters.</p>
+<p><b>Overfitting control</b>: <b>early stopping</b> (track validation loss; keep the best checkpoint, as with PS10's best_model.pth), <b>L2 / weight decay</b> $+\lambda\|w\|^2$ (gradient $+2\lambda w$), dropout, more data. In PyTorch: <code>loss.backward()</code> computes gradients, <code>opt.step()</code> updates.</p>
+<div class="warn"><b>Exam traps (ML).</b> NB's independence assumption is usually false, yet it still classifies well. Bigger k → less overfitting but can underfit. Perceptron (from w=0) ignores the learning rate's scale, and on separable data it stops updating. Logistic regression's loss is convex, so a zero gradient means the global optimum. Training loss always ↓ with more capacity; validation loss is U-shaped. Hyperparameters (k, α, epochs, λ, hidden size) are chosen on held-out data, never on test. Q-learning with ε=1 still learns Q* (off-policy) but earns little reward while learning (high regret).</div>
+
+<h3>Classifier comparison</h3>
+<table style="table-layout:fixed;font-size:5.7pt"><col style="width:15%"><col><col><col><col><tr><th></th><th>Naive Bayes</th><th>Perceptron</th><th>Logistic</th><th>Neural net</th></tr>
+<tr><td>Type</td><td>generative $P(Y,F)$</td><td>discrim., hard</td><td>discrim. $P(Y|F)$</td><td>discrim., learned features</td></tr>
+<tr><td>Boundary</td><td>linear (in log space)</td><td>linear</td><td>linear</td><td>nonlinear</td></tr>
+<tr><td>Training</td><td>counting (closed form)</td><td>mistake-driven updates</td><td>gradient ascent on ll</td><td>backprop + SGD</td></tr>
+<tr><td>Probs?</td><td>yes (often overconfident)</td><td>no</td><td>yes</td><td>yes (softmax)</td></tr>
+<tr><td>Knob</td><td>k (smoothing)</td><td>#passes, averaging</td><td>α, iterations, λ</td><td>α, λ, size, epochs</td></tr></table>
+<h2 class="c5">COURSE MAP · WHICH TOOL WHEN?</h2>
+<table><tr><th>Problem shape</th><th>Tool</th></tr>
+<tr><td>Deterministic, known, fully observable path</td><td>BFS / UCS / A*</td></tr>
+<tr><td>Continuous robot geometry</td><td>C-space + PRM/RRT(*)</td></tr>
+<tr><td>Facts &amp; rules, is q implied?</td><td>Logic: KB∧¬q UNSAT (DPLL)</td></tr>
+<tr><td>Assign values under constraints</td><td>CSP: backtracking + AC-3/MRV</td></tr>
+<tr><td>Symbolic actions (pre/add/del)</td><td>STRIPS + A* with $h_{max}/h_{FF}$</td></tr>
+<tr><td>Adversary / chance moves</td><td>Minimax / α-β / expectimax / MCTS</td></tr>
+<tr><td>Stochastic actions, model known</td><td>MDP: VI / PI</td></tr>
+<tr><td>Stochastic, model unknown</td><td>RL: Q-learning</td></tr>
+<tr><td>Uncertain beliefs, static</td><td>Bayes net + VE / sampling</td></tr>
+<tr><td>Hidden state over time</td><td>HMM forward / Viterbi / particle filter</td></tr>
+<tr><td>Learn a model from labeled data</td><td>NB / perceptron / logistic / NN</td></tr></table>
+<div class="warn">Same skeleton everywhere: <b>sum</b> (expectation, marginalization) vs. <b>max</b> (decision, MAP). Expectimax↔minimax, policy evaluation↔value iteration, forward↔Viterbi, TD↔Q-learning.</div>
+
+</div></div>
+<script>
+renderMathInElement(document.body,{delimiters:[{left:"$$",right:"$$",display:true},{left:"$",right:"$",display:false}],throwOnError:false});
+</script>
+</body></html>
