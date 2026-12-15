@@ -10,3 +10,5 @@ build
 *release_*.ipynb
 results.json
 >>>>>>> 73981e9f24efbdbfc32c1ba5de281b709b354eb5
+tmp
+study_materials/_build/
